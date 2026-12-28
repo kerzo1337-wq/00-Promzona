@@ -15,6 +15,10 @@ export class PlayerController {
   public readonly radius = 0.42;
   public readonly height = 1.72;
   public readonly eyeOffset = 1.56;
+  public currentHeight = 1.72;
+  public currentEyeOffset = 1.56;
+  public crouchAmount = 0;
+  public isCrouching = false;
 
   // Jump physics state
   public vy = 0;
@@ -71,6 +75,10 @@ export class PlayerController {
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
     this.landDip = 0;
+    this.crouchAmount = 0;
+    this.isCrouching = false;
+    this.currentHeight = 1.72;
+    this.currentEyeOffset = 1.56;
     this.hp = this.maxHp;
     this.alive = true;
     this.recoilPitchOffset = 0;
@@ -122,7 +130,8 @@ export class PlayerController {
     aimAssistDelta: { x: number; y: number } | null,
     fovBase = 72,
     headBobScale = 0.7,
-    adsFovOverride?: number
+    adsFovOverride?: number,
+    moveSpeedMult = 1.0
   ): void {
     if (!this.alive) return;
 
@@ -152,6 +161,15 @@ export class PlayerController {
     const targetRoll = input.adsHeld ? 0 : -input.moveX * 0.022;
     this.strafeRoll = THREE.MathUtils.lerp(this.strafeRoll, targetRoll, Math.min(1, dt * 10));
 
+    // Crouch stance & overhead clearance check
+    const ceilingY = physics.getCeilingAt(this.position.x, this.position.z, this.position.y, this.radius * 0.68);
+    const canStand = ceilingY - this.position.y >= 1.78;
+    const wantCrouch = input.crouch || !canStand;
+    this.crouchAmount = THREE.MathUtils.lerp(this.crouchAmount, wantCrouch ? 1 : 0, Math.min(1, dt * 12));
+    this.isCrouching = this.crouchAmount > 0.35;
+    this.currentHeight = THREE.MathUtils.lerp(this.height, 1.18, this.crouchAmount);
+    this.currentEyeOffset = THREE.MathUtils.lerp(this.eyeOffset, 1.02, this.crouchAmount);
+
     // Movement vector in camera horizontal space
     const fwdX = -Math.sin(this.yaw);
     const fwdZ = -Math.cos(this.yaw);
@@ -159,8 +177,11 @@ export class PlayerController {
     const rightZ = -Math.sin(this.yaw);
 
     const movingForward = input.moveZ > 0.25;
-    this.isSprinting = input.sprint && movingForward && !input.adsHeld && this.isGrounded;
-    const baseSpeed = input.adsHeld ? 2.9 : this.isSprinting ? 6.45 : this.isGrounded ? 4.55 : 4.25;
+    this.isSprinting = input.sprint && movingForward && !input.adsHeld && !wantCrouch && this.isGrounded;
+    const baseSpeed =
+      (input.adsHeld ? 2.9 : this.isSprinting ? 6.45 : this.isGrounded ? 4.55 : 4.25) *
+      (this.isCrouching ? 0.68 : 1.0) *
+      moveSpeedMult;
 
     const wishX = fwdX * input.moveZ + rightX * input.moveX;
     const wishZ = fwdZ * input.moveZ + rightZ * input.moveX;
@@ -170,7 +191,7 @@ export class PlayerController {
     if (speedFactor > 0.01) {
       const moveX = (wishX / wishLen) * speedFactor * baseSpeed * dt;
       const moveZ = (wishZ / wishLen) * speedFactor * baseSpeed * dt;
-      physics.resolveMove(this.position, moveX, moveZ, this.radius, this.height);
+      physics.resolveMove(this.position, moveX, moveZ, this.radius, this.currentHeight);
     }
 
     // Vertical physics: gravity, coyote time (~0.1s), jump buffer (~0.1s), ceiling head-bump check
@@ -181,7 +202,6 @@ export class PlayerController {
     }
 
     const floor = physics.getFloorAt(this.position.x, this.position.z, this.position.y);
-    const ceilingY = physics.getCeilingAt(this.position.x, this.position.z, this.position.y, this.radius * 0.68);
     const onGroundNow = this.position.y <= floor.y + 0.045 && this.vy <= 0.2;
 
     if (onGroundNow) {
@@ -191,7 +211,7 @@ export class PlayerController {
     }
 
     if (this.jumpBufferTimer > 0 && this.coyoteTimer > 0) {
-      const maxRise = ceilingY - (this.position.y + this.height);
+      const maxRise = ceilingY - (this.position.y + this.currentHeight);
       if (maxRise > 0.18) {
         this.vy = this.jumpSpeed;
         this.isGrounded = false;
@@ -207,8 +227,8 @@ export class PlayerController {
       this.position.y += this.vy * dt;
 
       // Ceiling collision stops upward velocity cleanly so player never clips through roofs/catwalks
-      if (this.vy > 0 && this.position.y + this.height > ceilingY - 0.06) {
-        this.position.y = Math.max(floor.y, ceilingY - 0.06 - this.height);
+      if (this.vy > 0 && this.position.y + this.currentHeight > ceilingY - 0.06) {
+        this.position.y = Math.max(floor.y, ceilingY - 0.06 - this.currentHeight);
         this.vy = 0;
       }
 
@@ -257,7 +277,7 @@ export class PlayerController {
     const totalShake = Math.min(1.2, this.damageShake + this.blastTrauma * 0.9);
     const joltX = (Math.random() - 0.5) * 0.048 * totalShake;
     const joltY = (Math.random() - 0.5) * 0.048 * totalShake;
-    camera.position.set(this.position.x, this.position.y + this.eyeOffset + camBobY - this.landDip, this.position.z);
+    camera.position.set(this.position.x, this.position.y + this.currentEyeOffset + camBobY - this.landDip, this.position.z);
     camera.rotation.order = 'YXZ';
     camera.rotation.y = this.yaw + this.recoilYawOffset + joltX;
     camera.rotation.x = THREE.MathUtils.clamp(this.pitch + this.recoilPitchOffset + joltY, -1.35, 1.35);

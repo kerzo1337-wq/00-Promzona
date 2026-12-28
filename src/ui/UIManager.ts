@@ -1,5 +1,12 @@
 import { GameEngine, GameMode, HudState } from '../core/Engine';
 import {
+  CAMP_MAX_LEVEL,
+  CampModuleKey,
+  COMPANION_CATALOG,
+  MAX_DEPLOYED_COMPANIONS,
+  xpForNextLevel,
+} from '../core/SaveManager';
+import {
   CrosshairSettings,
   DecalLimit,
   FpsLimit,
@@ -10,6 +17,7 @@ import {
 } from '../core/SettingsManager';
 import { getTranslations, Language, TranslationBundle } from '../core/i18n';
 import {
+  buildWeaponSilhouetteSvg,
   CATEGORY_LABELS,
   CATEGORY_ORDER,
   CRYSTAL_TO_JT_RATE,
@@ -26,16 +34,13 @@ import {
   UpgradeTrack,
 } from '../gameplay/Weapons';
 import { WeaponId } from '../rendering/Viewmodel';
-import { getLevelById, getLevelsByMode } from '../levels';
+import { getLevelById, SURVIVAL_ZONES } from '../levels';
 import { CUTSCENES, CutsceneStateView } from '../core/CutsceneManager';
 import { HudEditor } from './HudEditor';
 import { TouchControls } from './TouchControls';
 import { WeaponPreview3D } from './WeaponPreview3D';
 
 type SettingsTab = 'graphics' | 'crosshair' | 'controls' | 'audio' | 'game';
-type MenuModeTab = 'campaign' | 'raid' | 'contract';
-
-const LOCK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><rect x="5" y="11" width="14" height="10"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.3" fill="currentColor"/></svg>`;
 
 const EMBLEM_SVG = `<svg viewBox="0 0 40 40" class="brand-emblem" fill="none" aria-hidden="true"><polygon points="6,4 34,4 38,10 38,30 34,36 6,36 2,30 2,10" stroke="#e69d3c" stroke-width="1.8" fill="rgba(230,157,60,0.08)"/><path d="M12 28V12h16v4.5H17v11.5h-5z" fill="#e69d3c"/><path d="M22 20h7v8h-7z" stroke="#dce5ec" stroke-width="1.5"/></svg>`;
 
@@ -114,7 +119,6 @@ function buildScopeReticleSvg(scopeType: ScopeType): string {
       </svg>
     `;
   }
-  // AWP / default crisp crosshair reticle
   return `
     <svg viewBox="0 0 400 400" class="scope-reticle-svg">
       <line x1="12" y1="200" x2="138" y2="200" stroke="#f0f5f8" stroke-width="3.2"/>
@@ -141,6 +145,8 @@ export class UIManager {
   private menuEl!: HTMLDivElement;
   private settingsEl!: HTMLDivElement;
   private armoryEl!: HTMLDivElement;
+  private campEl!: HTMLDivElement;
+  private zonesEl!: HTMLDivElement;
   private storyEl!: HTMLDivElement;
   private adEl!: HTMLDivElement;
   private cutsceneEl!: HTMLDivElement;
@@ -171,6 +177,8 @@ export class UIManager {
   private hudHpVal!: HTMLElement;
   private hudHpFill!: HTMLElement;
   private hudHpGhost!: HTMLElement;
+  private hudLvPill!: HTMLElement;
+  private hudSquadBox!: HTMLElement;
   private hudWeapon!: HTMLElement;
   private hudMag!: HTMLElement;
   private hudRes!: HTMLElement;
@@ -179,6 +187,7 @@ export class UIManager {
   private hudHordeBadge!: HTMLElement;
   private hudStreak!: HTMLElement;
   private hudFlashPill!: HTMLElement;
+  private hudCrouchPill!: HTMLElement;
   private hudKeyPill!: HTMLElement;
   private hudPowerPill!: HTMLElement;
   private hudPrompt!: HTMLElement;
@@ -210,6 +219,9 @@ export class UIManager {
     hpVal: -1,
     hpPct: -1,
     hpColor: '',
+    lvKey: '',
+    squadKey: '',
+    crouchShow: '',
     weapon: '',
     mag: -1,
     res: -1,
@@ -235,10 +247,11 @@ export class UIManager {
   private hitTimeout = 0;
   private devFeedback: { text: string; ok: boolean } | null = null;
   private activeTab: SettingsTab = 'graphics';
-  private activeModeTab: MenuModeTab = 'campaign';
   private activeShopCat: WeaponCategory = 'pistol';
   private settingsOpen = false;
   private armoryOpen = false;
+  private campOpen = false;
+  private zonesOpen = false;
   private storyOpen = false;
   private adOpen = false;
   private storyTab: 'raid' | 'specops' = 'raid';
@@ -257,7 +270,6 @@ export class UIManager {
 
     const initLast = this.engine.saves.getData().lastStage;
     this.selectedStageId = this.engine.saves.isStageUnlocked(initLast) ? initLast : 1;
-    this.activeModeTab = this.selectedStageId >= 200 ? 'contract' : this.selectedStageId >= 100 ? 'raid' : 'campaign';
     const slots = this.engine.saves.getEquippedSlots();
     if (slots.length > 0) {
       this.selectedWeaponId = slots[0];
@@ -275,11 +287,23 @@ export class UIManager {
       this.applyLanguageAndLayout();
       if (this.settingsOpen && !this.suppressModalRebuild) this.renderSettingsModal();
       if (this.armoryOpen) this.updateArmoryDynamic();
+      if (this.campOpen) this.renderCampModal();
+      if (this.zonesOpen) this.renderZonesModal();
     });
 
     this.onWindowKeyDown = (e: KeyboardEvent) => {
       if (document.body.dataset.state !== 'title') return;
-      if (this.settingsOpen || this.armoryOpen || this.storyOpen || this.adOpen || this.editor.isOpen()) return;
+      if (
+        this.settingsOpen ||
+        this.armoryOpen ||
+        this.campOpen ||
+        this.zonesOpen ||
+        this.storyOpen ||
+        this.adOpen ||
+        this.editor.isOpen()
+      ) {
+        return;
+      }
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
         this.playUiClick();
@@ -320,6 +344,8 @@ export class UIManager {
     const blocked =
       this.settingsOpen ||
       this.armoryOpen ||
+      this.campOpen ||
+      this.zonesOpen ||
       this.storyOpen ||
       this.adOpen ||
       this.editor.isOpen();
@@ -345,6 +371,20 @@ export class UIManager {
     this.armoryEl.style.zIndex = '46';
     this.blockOverlayLeak(this.armoryEl);
     this.layer.appendChild(this.armoryEl);
+
+    this.campEl = document.createElement('div');
+    this.campEl.className = 'screen-overlay centered';
+    this.campEl.style.display = 'none';
+    this.campEl.style.zIndex = '47';
+    this.blockOverlayLeak(this.campEl);
+    this.layer.appendChild(this.campEl);
+
+    this.zonesEl = document.createElement('div');
+    this.zonesEl.className = 'screen-overlay centered';
+    this.zonesEl.style.display = 'none';
+    this.zonesEl.style.zIndex = '47';
+    this.blockOverlayLeak(this.zonesEl);
+    this.layer.appendChild(this.zonesEl);
 
     this.storyEl = document.createElement('div');
     this.storyEl.className = 'screen-overlay centered';
@@ -415,7 +455,7 @@ export class UIManager {
 
       <div class="hud-top-right">
         <div class="hud-stat hud-crystals" id="hud-crystals">0 ◈</div>
-        <div class="hud-stat hud-credits" id="hud-credits">500 ЖТ</div>
+        <div class="hud-stat hud-credits" id="hud-credits">900 ЖТ</div>
         <div class="hud-stat" id="hud-timer">00:00</div>
         <div class="hud-stat" id="hud-kills">0/12</div>
         <button class="hud-icon-btn" id="hud-pause-btn" type="button" tabindex="-1" aria-label="Pause">${PAUSE_SVG}</button>
@@ -451,6 +491,11 @@ export class UIManager {
       </div>
 
       <div class="hud-bottom-left" id="hud-hp-box">
+        <div class="hud-squad-box" id="hud-squad-box" style="display:none"></div>
+        <div class="hud-level-row">
+          <span class="hud-lv-pill" id="hud-lv-pill">УР. 1</span>
+          <span class="pill active" id="pill-crouch" style="display:none">ПРИСЕД</span>
+        </div>
         <div class="hp-wrap">
           <div class="hp-val" id="hud-hp-val">100</div>
           <div class="hp-bar-bg">
@@ -487,6 +532,8 @@ export class UIManager {
     this.hudHpVal = this.hudEl.querySelector('#hud-hp-val')!;
     this.hudHpFill = this.hudEl.querySelector('#hud-hp-fill')!;
     this.hudHpGhost = this.hudEl.querySelector('#hud-hp-ghost')!;
+    this.hudLvPill = this.hudEl.querySelector('#hud-lv-pill')!;
+    this.hudSquadBox = this.hudEl.querySelector('#hud-squad-box')!;
     this.hudWeapon = this.hudEl.querySelector('#hud-weapon')!;
     this.hudMag = this.hudEl.querySelector('#hud-mag')!;
     this.hudRes = this.hudEl.querySelector('#hud-res')!;
@@ -494,6 +541,7 @@ export class UIManager {
     this.hudHotbar = this.hudEl.querySelector('#hud-hotbar')!;
     this.hudStreak = this.hudEl.querySelector('#hud-streak')!;
     this.hudFlashPill = this.hudEl.querySelector('#pill-flash')!;
+    this.hudCrouchPill = this.hudEl.querySelector('#pill-crouch')!;
     this.hudKeyPill = this.hudEl.querySelector('#pill-key')!;
     this.hudPowerPill = this.hudEl.querySelector('#pill-power')!;
     this.hudPrompt = this.hudEl.querySelector('#hud-prompt')!;
@@ -523,7 +571,15 @@ export class UIManager {
     this.blockOverlayLeak(this.hudLockHint);
     this.hudLockHint.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!this.settingsOpen && !this.armoryOpen && !this.storyOpen && !this.adOpen && !this.editor.isOpen()) {
+      if (
+        !this.settingsOpen &&
+        !this.armoryOpen &&
+        !this.campOpen &&
+        !this.zonesOpen &&
+        !this.storyOpen &&
+        !this.adOpen &&
+        !this.editor.isOpen()
+      ) {
         this.engine.input.requestPointerLock();
       }
     });
@@ -622,54 +678,21 @@ export class UIManager {
     const tr = getTranslations(s.language);
     const save = this.engine.saves.getData();
 
-    const modeLevels = getLevelsByMode(this.activeModeTab);
-    if (!modeLevels.some((l) => l.id === this.selectedStageId)) {
-      const firstUnlocked = modeLevels.find((l) => this.engine.saves.isStageUnlocked(l.id)) ?? modeLevels[0];
-      this.selectedStageId = firstUnlocked.id;
-    }
     if (!this.engine.saves.isStageUnlocked(this.selectedStageId)) {
-      this.selectedStageId = modeLevels[0].id;
+      this.selectedStageId = 1;
     }
-
-    const campaignLevels = getLevelsByMode('campaign');
-    const clearedCount = campaignLevels.filter((l) => save.stages[l.id]?.completed).length;
-    const saveText =
-      clearedCount > 0
-        ? tr.saveProgress(clearedCount, campaignLevels.length, save.unlockedStage)
-        : tr.saveReady;
-
-    const selectedLvl = getLevelById(this.selectedStageId);
-    const playLabel =
-      this.activeModeTab === 'raid'
-        ? tr.playRaidBtn
-        : this.activeModeTab === 'contract'
-        ? tr.playContractBtn
-        : tr.playBtn;
-    const playMeta =
-      this.activeModeTab === 'raid'
-        ? selectedLvl.code
-        : this.activeModeTab === 'contract'
-        ? selectedLvl.code
-        : `${tr.playMeta} ${String(this.selectedStageId).padStart(2, '0')}`;
-
-    const stripCardsHtml = modeLevels
-      .map((lvl) => {
-        const unlocked = this.engine.saves.isStageUnlocked(lvl.id);
-        const selected = unlocked && lvl.id === this.selectedStageId;
-        return `
-          <button
-            type="button"
-            class="op-card ${selected ? 'selected' : ''} ${!unlocked ? 'locked' : ''}"
-            data-op-id="${lvl.id}"
-            ${!unlocked ? 'disabled aria-disabled="true"' : ''}
-          >
-            <span class="op-card-code">${lvl.code}</span>
-            <span class="op-card-name">${lvl.name[s.language]}</span>
-            ${!unlocked ? `<span class="op-lock-overlay">${LOCK_SVG}</span>` : ''}
-          </button>
-        `;
-      })
-      .join('');
+    const activeZone = getLevelById(this.selectedStageId);
+    const playerLv = this.engine.saves.getLevel();
+    const playerXp = this.engine.saves.getXp();
+    const nextXp = xpForNextLevel(playerLv);
+    const xpPct = Math.min(100, Math.round((playerXp / Math.max(1, nextXp)) * 100));
+    const recruited = this.engine.saves.getRecruitedCompanions().length;
+    const deployed = this.engine.saves.getDeployedCompanions().length;
+    const supplies = this.engine.saves.getAvailableSupplies();
+    const supplyReadyTag =
+      supplies.jt > 0 || supplies.crystals > 0
+        ? ` · +${supplies.jt} ${tr.currencyJt}`
+        : '';
 
     this.menuEl.innerHTML = `
       <div class="menu-shell">
@@ -683,23 +706,35 @@ export class UIManager {
             </div>
           </div>
 
-          <div class="currency-readout">
-            <span>${tr.creditsLabel}</span>
-            <b class="jt-num">${save.credits} ${tr.currencyJt}</b>
-            <span class="meta-sep" aria-hidden="true">·</span>
-            <span>${tr.crystalsLabel}</span>
-            <b class="cry-num">${save.crystals} ◈</b>
+          <div class="menu-status-row">
+            <div class="menu-lv-badge">
+              <span>${tr.levelLabel} ${playerLv}</span>
+              <div class="menu-xp-track"><div class="menu-xp-fill" style="width:${xpPct}%"></div></div>
+            </div>
+            <span class="jt-num" style="font-family:var(--display);font-size:17px;color:var(--amber);font-weight:700">${save.credits} ${tr.currencyJt}</span>
+            <span class="cry-num" style="font-family:var(--display);font-size:17px;color:#4fe3ff;font-weight:700">${save.crystals} ◈</span>
+            <span class="menu-zone-pill">${activeZone.code} · ${activeZone.name[s.language]}</span>
+            <span class="menu-squad-pill">${deployed}/${MAX_DEPLOYED_COMPANIONS} (${recruited}/5)</span>
           </div>
 
           <div class="menu-actions-grid">
             <button class="btn primary menu-start-cta" id="btn-play" data-start="true">
-              <span>${playLabel}</span>
-              <span class="btn-meta" id="btn-play-meta">${playMeta}</span>
+              <span>${tr.playBtn}</span>
+              <span class="btn-meta">${activeZone.code} · ${activeZone.name[s.language]}</span>
             </button>
-            <div class="menu-sub-actions">
+
+            <div class="menu-sub-actions five-grid">
               <button class="btn secondary-btn" id="btn-armory">
                 <span>${tr.armoryBtn}</span>
                 <span class="btn-meta">${tr.armoryMeta}</span>
+              </button>
+              <button class="btn secondary-btn" id="btn-camp">
+                <span>${tr.campBtn}</span>
+                <span class="btn-meta">${recruited}/5${supplyReadyTag}</span>
+              </button>
+              <button class="btn secondary-btn" id="btn-zones">
+                <span>${tr.zonesBtn}</span>
+                <span class="btn-meta">${tr.zonesMeta}</span>
               </button>
               <button class="btn secondary-btn" id="btn-story">
                 <span>${tr.storyBtn}</span>
@@ -711,19 +746,8 @@ export class UIManager {
               </button>
             </div>
           </div>
-        </div>
 
-        <div class="op-strip-wrap">
-          <div class="op-strip-head-row">
-            <div class="mode-tabs" role="tablist">
-              <button type="button" role="tab" aria-selected="${this.activeModeTab === 'campaign'}" class="mode-tab ${this.activeModeTab === 'campaign' ? 'active' : ''}" data-mode-tab="campaign">${tr.modeCampaign}</button>
-              <button type="button" role="tab" aria-selected="${this.activeModeTab === 'raid'}" class="mode-tab ${this.activeModeTab === 'raid' ? 'active' : ''}" data-mode-tab="raid">${tr.modeRaid}</button>
-              <button type="button" role="tab" aria-selected="${this.activeModeTab === 'contract'}" class="mode-tab ${this.activeModeTab === 'contract' ? 'active' : ''}" data-mode-tab="contract">${tr.modeContract}</button>
-            </div>
-            <div class="save-meta-line">${this.engine.saves.isDevMode() ? tr.devBadgeText : saveText}</div>
-          </div>
-          <div class="op-strip" id="op-strip">${stripCardsHtml}</div>
-          <div class="controls-hint-line">${tr.controlsHint}</div>
+          <div class="controls-hint-line">${this.engine.saves.isDevMode() ? tr.devBadgeText : tr.controlsHint}</div>
         </div>
       </div>
     `;
@@ -736,6 +760,14 @@ export class UIManager {
       this.playUiClick();
       this.openArmory();
     });
+    this.menuEl.querySelector('#btn-camp')!.addEventListener('click', () => {
+      this.playUiClick();
+      this.openCampModal();
+    });
+    this.menuEl.querySelector('#btn-zones')!.addEventListener('click', () => {
+      this.playUiClick();
+      this.openZonesModal();
+    });
     this.menuEl.querySelector('#btn-story')!.addEventListener('click', () => {
       this.playUiClick();
       this.openStoryModal();
@@ -744,86 +776,6 @@ export class UIManager {
       this.playUiClick();
       this.openSettings();
     });
-
-    this.menuEl.querySelectorAll<HTMLButtonElement>('[data-mode-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.playUiClick();
-        this.activeModeTab = btn.dataset.modeTab as MenuModeTab;
-        const lvls = getLevelsByMode(this.activeModeTab);
-        this.selectedStageId = lvls[0].id;
-        this.renderMainMenu();
-      });
-    });
-
-    const stripEl = this.menuEl.querySelector<HTMLDivElement>('#op-strip');
-    if (stripEl) {
-      let dragging = false;
-      let moved = false;
-      let startX = 0;
-      let startScrollLeft = 0;
-
-      stripEl.addEventListener('pointerdown', (e) => {
-        if (e.pointerType === 'mouse' && e.button !== 0) return;
-        dragging = true;
-        moved = false;
-        startX = e.clientX;
-        startScrollLeft = stripEl.scrollLeft;
-        stripEl.classList.add('dragging');
-      });
-
-      stripEl.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        const dx = e.clientX - startX;
-        if (Math.abs(dx) > 5) moved = true;
-        stripEl.scrollLeft = startScrollLeft - dx;
-      });
-
-      const endDrag = () => {
-        dragging = false;
-        stripEl.classList.remove('dragging');
-        window.setTimeout(() => {
-          moved = false;
-        }, 40);
-      };
-      stripEl.addEventListener('pointerup', endDrag);
-      stripEl.addEventListener('pointercancel', endDrag);
-      stripEl.addEventListener('pointerleave', endDrag);
-
-      stripEl.addEventListener(
-        'wheel',
-        (e) => {
-          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-            e.preventDefault();
-            stripEl.scrollLeft += e.deltaY;
-          }
-        },
-        { passive: false }
-      );
-
-      stripEl.querySelectorAll<HTMLButtonElement>('[data-op-id]').forEach((card) => {
-        card.addEventListener('click', () => {
-          if (moved) return;
-          const id = parseInt(card.dataset.opId!, 10);
-          if (!this.engine.saves.isStageUnlocked(id)) return;
-          this.playUiClick();
-          this.selectedStageId = id;
-          this.engine.saves.setLastStage(id);
-          stripEl.querySelectorAll('.op-card').forEach((c) => c.classList.remove('selected'));
-          card.classList.add('selected');
-          const metaEl = this.menuEl.querySelector('#btn-play-meta');
-          if (metaEl) {
-            const lvl = getLevelById(id);
-            metaEl.textContent =
-              this.activeModeTab === 'campaign' ? `${tr.playMeta} ${String(id).padStart(2, '0')}` : lvl.code;
-          }
-        });
-      });
-
-      const activeCard = stripEl.querySelector<HTMLElement>('.op-card.selected');
-      if (activeCard) {
-        activeCard.scrollIntoView({ inline: 'center', block: 'nearest' });
-      }
-    }
   }
 
   private applyLanguageAndLayout(): void {
@@ -844,6 +796,7 @@ export class UIManager {
     this.hudKeyPill.textContent = tr.pillKey;
     this.hudPowerPill.textContent = tr.pillPower;
     this.hudFlashPill.textContent = this.touchVisible ? tr.pillFlash : tr.pillFlashKey;
+    this.hudCrouchPill.textContent = tr.touchCrouch;
 
     this.renderMainMenu();
 
@@ -979,6 +932,8 @@ export class UIManager {
     }
   }
 
+  // ==================== REDESIGNED 3D WEAPON SHOP ====================
+
   private openArmory(): void {
     if (this.editor.isOpen()) return;
     this.armoryOpen = true;
@@ -1012,6 +967,7 @@ export class UIManager {
         <div class="modal-header shop-header">
           <span class="modal-title">${tr.armoryTitle}</span>
           <div class="armory-header-right">
+            <div class="credits-pill inline"><span>${tr.levelLabel}</span><b id="shop-lv-val">1</b></div>
             <div class="credits-pill inline"><span>${tr.creditsLabel}</span><b id="shop-jt-val">0 ${tr.currencyJt}</b></div>
             <div class="credits-pill inline crystal"><span>${tr.crystalsLabel}</span><b id="shop-cry-val">0 ◈</b></div>
             <button class="shop-mini-btn" id="shop-swap-btn" type="button"></button>
@@ -1020,10 +976,10 @@ export class UIManager {
           </div>
         </div>
         <div class="shop-cat-tabs" id="shop-cat-tabs"></div>
-        <div class="shop-layout">
-          <div class="armory-weapons" id="shop-weapon-list"></div>
+        <div class="shop-layout v2">
+          <div class="shop-weapon-grid" id="shop-weapon-list"></div>
           <div class="armory-detail shop-detail-col">
-            <div class="shop-preview-box">
+            <div class="shop-preview-box v2">
               <canvas id="shop-preview-canvas"></canvas>
               <div class="shop-preview-hint">${tr.previewHint}</div>
             </div>
@@ -1060,7 +1016,10 @@ export class UIManager {
     const tr = getTranslations(lang);
     const credits = this.engine.saves.getCredits();
     const crystals = this.engine.saves.getCrystals();
+    const lv = this.engine.saves.getLevel();
 
+    const lvEl = this.armoryEl.querySelector('#shop-lv-val');
+    if (lvEl) lvEl.textContent = String(lv);
     const jtEl = this.armoryEl.querySelector('#shop-jt-val');
     if (jtEl) jtEl.textContent = `${credits} ${tr.currencyJt}`;
     const cryEl = this.armoryEl.querySelector('#shop-cry-val');
@@ -1092,7 +1051,7 @@ export class UIManager {
       });
     });
 
-    // Weapons list in category
+    // 2-Column weapon grid with white silhouettes + Tier badge (matches mockup)
     const listEl = this.armoryEl.querySelector('#shop-weapon-list')!;
     const guns = WEAPON_CATALOG.filter((w) => w.category === this.activeShopCat);
     listEl.innerHTML = guns
@@ -1100,14 +1059,20 @@ export class UIManager {
         const owned = this.engine.saves.isWeaponOwned(g.id);
         const equipped = this.engine.saves.isWeaponEquipped(g.id);
         const active = g.id === this.selectedWeaponId ? 'active' : '';
-        const badge = equipped ? 'SLOT' : owned ? tr.ownedTag : `${g.priceJt} ${tr.currencyJt}`;
+        const statusCls = equipped ? 'eq' : owned ? 'owned' : '';
+        const footRight = equipped ? 'SLOT' : owned ? tr.ownedTag : `${g.priceJt} ${tr.currencyJt}`;
+        const sil = buildWeaponSilhouetteSvg(g);
         return `
-          <button type="button" class="armory-wbtn ${active} ${owned ? 'owned' : ''}" data-arm-w="${g.id}">
-            <span class="armory-wbtn-left">
-              <span class="armory-wkey">${g.spreadPercent.toFixed(1)}%</span>
-              <span class="armory-wname">${g.shortName[lang]}</span>
-            </span>
-            <span class="armory-wlv ${equipped ? 'eq' : ''}">${badge}</span>
+          <button type="button" class="armory-wcard ${active}" data-arm-w="${g.id}">
+            <div class="armory-wcard-top">
+              <span class="armory-wcard-name">${g.shortName[lang]}</span>
+              <span class="armory-tier-badge ${g.tier >= 4 ? 't4' : ''}">${tr.tierBadge(g.tier)}</span>
+            </div>
+            <div class="armory-wcard-sil">${sil}</div>
+            <div class="armory-wcard-foot">
+              <span class="armory-wcard-meta">${g.code}</span>
+              <span class="armory-wcard-price ${statusCls}">${footRight}</span>
+            </div>
           </button>
         `;
       })
@@ -1121,45 +1086,48 @@ export class UIManager {
       });
     });
 
-    // Detail panel
+    // Detail panel with horizontal stat bars + right action column
     const wid = this.selectedWeaponId;
     const entry = getWeaponCatalogEntry(wid);
     const owned = this.engine.saves.isWeaponOwned(wid);
     const equipped = this.engine.saves.isWeaponEquipped(wid);
     const upgrades = this.engine.saves.getWeaponUpgrades(wid);
-    const eff = getEffectiveWeaponStats(wid, upgrades, lang);
+    const eff = getEffectiveWeaponStats(wid, upgrades, lang, this.engine.saves.getPlayerBonuses());
+    const dmgTotal = Math.round(eff.damagePerPellet * eff.pellets);
     const dmgText = eff.pellets > 1 ? `${eff.damagePerPellet}×${eff.pellets}` : `${eff.damagePerPellet}`;
     const rpm = Math.round(60 / Math.max(0.05, eff.fireCooldown + eff.pumpDelay * 0.65));
 
-    const actionHtml = !owned
+    const dmgPct = Math.min(100, Math.round((dmgTotal / 180) * 100));
+    const rpmPct = Math.min(100, Math.round((rpm / 950) * 100));
+    const accPct = Math.max(18, Math.min(100, Math.round((1 - (eff.spreadPercent - 5) / 4.8) * 100)));
+    const magPct = Math.min(100, Math.round((eff.magSize / 100) * 100));
+    const relPct = Math.max(18, Math.min(100, Math.round((1 - eff.reloadTime / 4.2) * 100)));
+    const penPct = Math.min(100, Math.round((eff.penetrationPower / 4.2) * 100));
+
+    const ctaHtml = !owned
       ? `
-        <div class="shop-buy-row">
-          <button type="button" class="btn primary shop-action-btn" id="shop-buy-jt" ${credits < entry.priceJt ? 'disabled' : ''}>
-            <span>${tr.buyWithJt}</span><span class="btn-meta">${entry.priceJt} ${tr.currencyJt}</span>
-          </button>
-          <button type="button" class="btn shop-action-btn crystal" id="shop-buy-cry" ${crystals < entry.crystalPrice ? 'disabled' : ''}>
-            <span>${tr.buyWithCrystals}</span><span class="btn-meta">${entry.crystalPrice} ◈</span>
-          </button>
-        </div>
+        <button type="button" class="btn shop-btn-amber" id="shop-buy-jt" ${credits < entry.priceJt ? 'disabled' : ''}>
+          ${tr.buyWithJt} ${entry.priceJt} ${tr.currencyJt}
+        </button>
+        <button type="button" class="btn shop-btn-cyan" id="shop-buy-cry" ${crystals < entry.crystalPrice ? 'disabled' : ''}>
+          ${tr.buyWithCrystals} ${entry.crystalPrice} ◈
+        </button>
       `
       : `
-        <div class="shop-buy-row">
-          <button type="button" class="btn ${equipped ? '' : 'primary'} shop-action-btn" id="shop-equip-btn">
-            <span>${equipped ? tr.unequipSlot : tr.equipSlot}</span>
-            <span class="btn-meta">${this.engine.saves.getEquippedSlots().length}/8</span>
-          </button>
-        </div>
+        <button type="button" class="btn ${equipped ? 'shop-btn-cyan muted' : 'shop-btn-cyan'}" id="shop-equip-btn">
+          ${equipped ? tr.unequipSlot : tr.equipSlot} (${this.engine.saves.getEquippedSlots().length}/8)
+        </button>
       `;
 
     const tracksHtml = owned
       ? UPGRADE_TRACKS.map((track) => {
-          const lv = upgrades[track];
-          const isMax = lv >= MAX_UPGRADE_LEVEL;
-          const cost = getUpgradeCost(lv);
+          const lvTrack = upgrades[track];
+          const isMax = lvTrack >= MAX_UPGRADE_LEVEL;
+          const cost = getUpgradeCost(lvTrack);
           const canBuy = !isMax && credits >= cost;
           let pips = '';
           for (let i = 0; i < MAX_UPGRADE_LEVEL; i++) {
-            pips += `<span class="armory-pip ${i < lv ? 'filled' : ''}"></span>`;
+            pips += `<span class="armory-pip ${i < lvTrack ? 'filled' : ''}"></span>`;
           }
           const btnText = isMax
             ? tr.maxLevel
@@ -1169,7 +1137,7 @@ export class UIManager {
           return `
             <div class="armory-track">
               <span class="armory-track-name">${this.getTrackLabel(track, tr)}</span>
-              <span class="armory-pips">${pips}<span class="armory-lv-num">${lv}/${MAX_UPGRADE_LEVEL}</span></span>
+              <span class="armory-pips">${pips}<span class="armory-lv-num">${lvTrack}/${MAX_UPGRADE_LEVEL}</span></span>
               <button
                 type="button"
                 class="armory-buy-btn ${isMax ? 'max' : ''}"
@@ -1187,19 +1155,23 @@ export class UIManager {
       <div class="armory-detail-head">
         <div>
           <div class="armory-detail-title">${entry.name[lang]}</div>
-          <div class="shop-sub-code">${entry.code} · ${CATEGORY_LABELS[entry.category][lang]}</div>
+          <div class="shop-sub-code">${entry.code} · ${CATEGORY_LABELS[entry.category][lang]} · ${tr.tierBadge(entry.tier)}</div>
         </div>
         <span class="armory-detail-mode">${eff.hasOpticalScope ? 'OPTIC' : eff.isAuto ? 'AUTO' : eff.shellByShell ? 'PUMP' : 'SEMI'}</span>
       </div>
-      <div class="shop-stats-grid">
-        <div class="armory-stat"><label>${tr.statDamage}</label><span>${dmgText}</span></div>
-        <div class="armory-stat"><label>${tr.statRpm}</label><span>${rpm} RPM</span></div>
-        <div class="armory-stat"><label>${tr.statSpread}</label><span>${eff.spreadPercent.toFixed(1)}%</span></div>
-        <div class="armory-stat"><label>${tr.statMag}</label><span>${eff.magSize}</span></div>
-        <div class="armory-stat"><label>${tr.statReload}</label><span>${eff.reloadTime.toFixed(2)}s</span></div>
-        <div class="armory-stat"><label>${tr.statPen}</label><span>${eff.penetrationPower}</span></div>
+      <div class="shop-stats-split">
+        <div class="shop-stat-bars">
+          <div class="shop-stat-bar-row"><label>${tr.statDamage}</label><div class="shop-stat-bar-track"><div class="shop-stat-bar-fill" style="width:${dmgPct}%"></div></div><span>${dmgText}</span></div>
+          <div class="shop-stat-bar-row"><label>${tr.statRpm}</label><div class="shop-stat-bar-track"><div class="shop-stat-bar-fill" style="width:${rpmPct}%"></div></div><span>${rpm}</span></div>
+          <div class="shop-stat-bar-row"><label>${tr.statSpread}</label><div class="shop-stat-bar-track"><div class="shop-stat-bar-fill" style="width:${accPct}%"></div></div><span>${eff.spreadPercent.toFixed(1)}%</span></div>
+          <div class="shop-stat-bar-row"><label>${tr.statMag}</label><div class="shop-stat-bar-track"><div class="shop-stat-bar-fill" style="width:${magPct}%"></div></div><span>${eff.magSize}</span></div>
+          <div class="shop-stat-bar-row"><label>${tr.statReload}</label><div class="shop-stat-bar-track"><div class="shop-stat-bar-fill" style="width:${relPct}%"></div></div><span>${eff.reloadTime.toFixed(2)}s</span></div>
+          <div class="shop-stat-bar-row"><label>${tr.statPen}</label><div class="shop-stat-bar-track"><div class="shop-stat-bar-fill" style="width:${penPct}%"></div></div><span>${eff.penetrationPower}</span></div>
+        </div>
+        <div class="shop-cta-col">
+          ${ctaHtml}
+        </div>
       </div>
-      ${actionHtml}
       <div class="armory-tracks">${tracksHtml}</div>
     `;
 
@@ -1229,8 +1201,8 @@ export class UIManager {
     detailEl.querySelectorAll<HTMLButtonElement>('[data-arm-buy]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const track = btn.dataset.armBuy as UpgradeTrack;
-        const lv = this.engine.saves.getWeaponUpgrades(wid)[track];
-        const cost = getUpgradeCost(lv);
+        const lvTrack = this.engine.saves.getWeaponUpgrades(wid)[track];
+        const cost = getUpgradeCost(lvTrack);
         if (cost <= 0) return;
         const ok = this.engine.saves.upgradeWeaponStat(wid, track, cost);
         if (ok) {
@@ -1268,6 +1240,290 @@ export class UIManager {
         this.activeShopCat = getWeaponCatalogEntry(id).category;
         this.preview3d?.setWeapon(id);
         this.updateArmoryDynamic();
+      });
+    });
+  }
+
+  // ==================== SURVIVOR CAMP & SQUAD MODAL ====================
+
+  private openCampModal(): void {
+    if (this.editor.isOpen()) return;
+    this.campOpen = true;
+    this.renderCampModal();
+    this.campEl.style.display = 'flex';
+    this.syncOverlayBlock();
+  }
+
+  private closeCampModal(): void {
+    this.campOpen = false;
+    this.campEl.style.display = 'none';
+    this.syncOverlayBlock();
+    this.renderMainMenu();
+  }
+
+  private renderCampModal(): void {
+    const lang = this.engine.settings.get().language;
+    const tr = getTranslations(lang);
+    const camp = this.engine.saves.getCampState();
+    const credits = this.engine.saves.getCredits();
+    const crystals = this.engine.saves.getCrystals();
+    const supplies = this.engine.saves.getAvailableSupplies();
+    const hasSupplies = supplies.jt > 0 || supplies.crystals > 0;
+    const compStates = this.engine.saves.getCompanionStates();
+    const deployedCount = this.engine.saves.getDeployedCompanions().length;
+
+    const moduleDefs: Array<{
+      key: CampModuleKey;
+      name: { ru: string; en: string };
+      desc: (lv: number) => string;
+    }> = [
+      {
+        key: 'walls',
+        name: { ru: 'Частокол и баррикады', en: 'Palisade & Barricades' },
+        desc: (lv) =>
+          lang === 'en'
+            ? `Camp fortification Lv.${lv}/${CAMP_MAX_LEVEL} · Turret armor +${lv * 18}%`
+            : `Укрепление периметра ур.${lv}/${CAMP_MAX_LEVEL} · Броня баз +${lv * 18}%`,
+      },
+      {
+        key: 'turrets',
+        name: { ru: 'Сторожевые турели', en: 'Sentinel Turrets' },
+        desc: (lv) =>
+          lang === 'en'
+            ? `Active turrets: ${Math.min(4, Math.max(1, lv))} · Auto-fire +${lv * 15}% DMG`
+            : `Активно турелей: ${Math.min(4, Math.max(1, lv))} · Урон +${lv * 15}%`,
+      },
+      {
+        key: 'workbench',
+        name: { ru: 'Оружейный верстак', en: 'Field Workbench' },
+        desc: (lv) =>
+          lang === 'en'
+            ? `Global weapon bonus: +${(lv - 1) * 3}% DMG & reload speed`
+            : `Бонус всем стволам: +${(lv - 1) * 3}% урон и перезарядка`,
+      },
+      {
+        key: 'medbay',
+        name: { ru: 'Полевой медпункт', en: 'Refuge Medbay' },
+        desc: (lv) =>
+          lang === 'en'
+            ? `Max HP +${(lv - 1) * 10} · Post-wave recovery`
+            : `Макс. HP +${(lv - 1) * 10} · Восстановление в лагере`,
+      },
+      {
+        key: 'generator',
+        name: { ru: 'Дизель-генератор', en: 'Supply Generator' },
+        desc: (lv) =>
+          lang === 'en'
+            ? `Passive tokens & crystal yield ×${(1 + (lv - 1) * 0.45).toFixed(2)}`
+            : `Добыча припасов убежища ×${(1 + (lv - 1) * 0.45).toFixed(2)}`,
+      },
+    ];
+
+    const modulesHtml = moduleDefs
+      .map((m) => {
+        const curLv = camp[m.key];
+        const isMax = curLv >= CAMP_MAX_LEVEL;
+        const cost = this.engine.saves.getCampUpgradeCost(m.key, curLv);
+        const canAfford = !isMax && credits >= cost.jt && crystals >= cost.crystals;
+        let pips = '';
+        for (let i = 0; i < CAMP_MAX_LEVEL; i++) {
+          pips += `<span class="armory-pip ${i < curLv ? 'filled' : ''}"></span>`;
+        }
+        return `
+          <div class="camp-mod-card">
+            <div>
+              <div class="camp-mod-head">
+                <span>${m.name[lang]}</span>
+                <span class="armory-pips">${pips}</span>
+              </div>
+              <div class="camp-mod-desc">${m.desc(curLv)}</div>
+            </div>
+            <button type="button" class="armory-buy-btn ${isMax ? 'max' : ''}" data-camp-upg="${m.key}" ${!canAfford ? 'disabled' : ''}>
+              ${isMax ? tr.maxLevel : `${tr.buyUpgrade} · ${cost.jt} ${tr.currencyJt} + ${cost.crystals} ◈`}
+            </button>
+          </div>
+        `;
+      })
+      .join('');
+
+    const squadHtml = COMPANION_CATALOG.map((c) => {
+      const st = compStates.find((x) => x.id === c.id)!;
+      const canToggle = st.recruited && (st.deployed || deployedCount < MAX_DEPLOYED_COMPANIONS);
+      const statusBtn = !st.recruited
+        ? `<span class="armory-wcard-meta">${tr.notRecruitedTag} (${lang === 'en' ? `Zone 0${c.unlockZone}` : `Зона 0${c.unlockZone}`})</span>`
+        : `<button type="button" class="armory-buy-btn ${st.deployed ? 'max' : ''}" data-comp-toggle="${c.id}" ${!canToggle ? 'disabled' : ''}>
+             ${st.deployed ? tr.deployedTag : `${tr.deployBtn} (${tr.stationedTag})`}
+           </button>`;
+      return `
+        <div class="companion-card ${st.recruited ? '' : 'locked'}" style="border-left-color:${c.accentColor}">
+          <div>
+            <div class="companion-head">
+              <span class="companion-name">${c.name[lang]}</span>
+              <span class="companion-role">${c.title[lang]}</span>
+            </div>
+            <div class="camp-mod-desc">${c.bonusDesc[lang]}</div>
+            ${st.recruited ? `<div class="armory-wcard-meta" style="margin-top:4px">${tr.levelLabel} ${st.level} · ${tr.statKills}: ${st.kills}</div>` : ''}
+          </div>
+          ${statusBtn}
+        </div>
+      `;
+    }).join('');
+
+    this.campEl.innerHTML = `
+      <div class="modal-card camp-card">
+        <div class="modal-header">
+          <span class="modal-title">${tr.campModalTitle}</span>
+          <div class="armory-header-right">
+            <div class="credits-pill inline"><span>${tr.creditsLabel}</span><b>${credits} ${tr.currencyJt}</b></div>
+            <div class="credits-pill inline crystal"><span>${tr.crystalsLabel}</span><b>${crystals} ◈</b></div>
+            <button class="hud-icon-btn" id="camp-close" type="button">${tr.close}</button>
+          </div>
+        </div>
+        <div class="camp-scroll">
+          <div class="camp-top-banner">
+            <div>
+              <div style="font-family:var(--display);font-size:17px;color:#edf2f6">${lang === 'en' ? `Refuge Defense Victories: ${camp.defenseWins}` : `Успешных оборон лагеря: ${camp.defenseWins}`}</div>
+              <div class="camp-mod-desc">${lang === 'en' ? 'Stationed companions generate tokens & crystals passively between runs.' : 'Оставшиеся в убежище спутники добывают жетоны и кристаллы между вылазками.'}</div>
+            </div>
+            <div class="camp-banner-actions">
+              <button type="button" class="btn" id="camp-claim-btn" ${!hasSupplies ? 'disabled' : ''}>
+                ${hasSupplies ? tr.claimSuppliesBtn(supplies.jt, supplies.crystals) : tr.suppliesEmptyBtn}
+              </button>
+              <button type="button" class="btn primary" id="camp-defense-btn">
+                ${tr.campDefenseLaunch}
+              </button>
+            </div>
+          </div>
+
+          <div class="camp-section-title">${lang === 'en' ? 'BASE FORTIFICATIONS & MODULES' : 'ПОСТРОЙКИ И ОБОРОНА ЛАГЕРЯ'}</div>
+          <div class="camp-modules-grid">${modulesHtml}</div>
+
+          <div class="camp-section-title">${tr.squadSectionTitle} (${deployedCount}/${MAX_DEPLOYED_COMPANIONS})</div>
+          <div class="squad-grid">${squadHtml}</div>
+        </div>
+      </div>
+    `;
+
+    this.campEl.querySelector('#camp-close')!.addEventListener('click', () => {
+      this.playUiClick();
+      this.closeCampModal();
+    });
+    this.campEl.querySelector('#camp-claim-btn')?.addEventListener('click', () => {
+      const gained = this.engine.saves.claimCampSupplies();
+      if (gained.jt > 0 || gained.crystals > 0) {
+        this.engine.audio.unlock();
+        this.engine.audio.playPickup();
+        this.renderCampModal();
+      }
+    });
+    this.campEl.querySelector('#camp-defense-btn')!.addEventListener('click', () => {
+      this.playUiClick();
+      this.closeCampModal();
+      this.engine.startCampDefense();
+    });
+    this.campEl.querySelectorAll<HTMLButtonElement>('[data-camp-upg]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mod = btn.dataset.campUpg as CampModuleKey;
+        if (this.engine.saves.upgradeCampModule(mod)) {
+          this.engine.audio.unlock();
+          this.engine.audio.playPickup();
+          this.engine.refreshWeaponStats();
+          this.renderCampModal();
+        }
+      });
+    });
+    this.campEl.querySelectorAll<HTMLButtonElement>('[data-comp-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.dataset.compToggle as (typeof COMPANION_CATALOG)[number]['id'];
+        this.playUiClick();
+        if (this.engine.saves.toggleDeployCompanion(cid)) {
+          this.renderCampModal();
+        }
+      });
+    });
+  }
+
+  // ==================== SURVIVAL ZONES MAP MODAL ====================
+
+  private openZonesModal(): void {
+    if (this.editor.isOpen()) return;
+    this.zonesOpen = true;
+    this.renderZonesModal();
+    this.zonesEl.style.display = 'flex';
+    this.syncOverlayBlock();
+  }
+
+  private closeZonesModal(): void {
+    this.zonesOpen = false;
+    this.zonesEl.style.display = 'none';
+    this.syncOverlayBlock();
+    this.renderMainMenu();
+  }
+
+  private renderZonesModal(): void {
+    const lang = this.engine.settings.get().language;
+    const tr = getTranslations(lang);
+    const save = this.engine.saves.getData();
+    const playerLv = this.engine.saves.getLevel();
+
+    const cardsHtml = SURVIVAL_ZONES.map((z) => {
+      const unlocked = this.engine.saves.isStageUnlocked(z.id);
+      const selected = z.id === this.selectedStageId;
+      const recLv = z.recommendedLevel ?? 1;
+      const isHard = playerLv < recLv;
+      const rec = save.stages[z.id];
+      const recLine = rec?.completed && rec.bestTimeSec !== null
+        ? `<div class="armory-wcard-meta" style="color:var(--green)">✓ ${formatTime(rec.bestTimeSec)} · ${rec.bestKills} ${tr.statKills}</div>`
+        : !unlocked && z.unlockHint
+        ? `<div class="armory-wcard-meta" style="color:#ff9c94">${z.unlockHint[lang]}</div>`
+        : `<div class="armory-wcard-meta">${z.goalSummary[lang]}</div>`;
+
+      return `
+        <div class="zone-card ${selected ? 'active' : ''} ${!unlocked ? 'locked' : ''}">
+          <div>
+            <div class="zone-head">
+              <span class="zone-code">${z.code}</span>
+              <span class="zone-rec-badge ${isHard ? 'hard' : ''}">${tr.levelLabel} ${recLv}+</span>
+            </div>
+            <div class="zone-title">${z.name[lang]}</div>
+            <div class="zone-sub">${z.subtitle[lang]}</div>
+            <div style="margin-top:6px">${recLine}</div>
+          </div>
+          <button type="button" class="btn ${selected ? 'primary' : ''}" style="padding:8px 12px;font-size:13px;justify-content:center" data-zone-go="${z.id}" ${!unlocked ? 'disabled' : ''}>
+            ${unlocked ? tr.play : tr.opLockedHint}
+          </button>
+        </div>
+      `;
+    }).join('');
+
+    this.zonesEl.innerHTML = `
+      <div class="modal-card zones-card">
+        <div class="modal-header">
+          <span class="modal-title">${tr.zonesModalTitle}</span>
+          <div class="armory-header-right">
+            <div class="credits-pill inline"><span>${tr.levelLabel}</span><b>${playerLv}</b></div>
+            <button class="hud-icon-btn" id="zones-close" type="button">${tr.close}</button>
+          </div>
+        </div>
+        <div class="zones-scroll">
+          <div class="zones-grid">${cardsHtml}</div>
+        </div>
+      </div>
+    `;
+
+    this.zonesEl.querySelector('#zones-close')!.addEventListener('click', () => {
+      this.playUiClick();
+      this.closeZonesModal();
+    });
+    this.zonesEl.querySelectorAll<HTMLButtonElement>('[data-zone-go]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const zid = parseInt(btn.dataset.zoneGo!, 10);
+        if (!this.engine.saves.isStageUnlocked(zid)) return;
+        this.playUiClick();
+        this.selectedStageId = zid;
+        this.engine.saves.setLastStage(zid);
+        this.closeZonesModal();
+        this.engine.startStage(zid);
       });
     });
   }
@@ -1346,11 +1602,11 @@ export class UIManager {
 
     const dossierText = isRaid
       ? lang === 'en'
-        ? 'Acts I–II — North-4 Industrial Complex & Multi-Story Assault Buildings (Operations 01–07) plus Narrow Muddy Horde Mines (101–103) for ◈ Crystal extraction.'
-        : 'Акты I–II — Комплекс «Север-4» и многоэтажные штурмовые здания (Операции 01–07), а также узкие грязные шахты с волнами орды (101–103) для добычи кристаллов ◈.'
+        ? 'Acts I–II — Refuge Camp «North-4», Opytnaya Shallow Mine & Staroe Abandoned Village. Scavenge caches, mine crystals, and rescue Vector & Doc.'
+        : 'Акты I–II — Убежище «Север-4», верхняя шахта «Опытная» и заброшенный посёлок «Старое». Ищите тайники с оружием, кристаллы и спасайте Вектора и Дока.'
       : lang === 'en'
-        ? 'Acts III–IV — Operation Citadel Helipad Assault (Operation 08) and Drill Defense Contracts against infected hordes and bosses.'
-        : 'Акты III–IV — Штурм Цитадели «Север-4» (Операция 08) и Контракты обороны буров от орды заражённых и боссов шахт.';
+        ? 'Acts III–IV — Krasnaya Ruin Soviet Apartment City, Deep Black Seam 400m with Stalkers & Tyrants, and Snow Mountain Citadel Visota.'
+        : 'Акты III–IV — Панельный город «Красные Руины», глубокая шахта «Чёрный Пласт 400м» с Тиранами и заснеженная горная цитадель «Высота».';
 
     const scenes = Object.values(CUTSCENES).filter((c) => c.side === this.storyTab);
     const sceneCards = scenes
@@ -1674,6 +1930,7 @@ export class UIManager {
               { v: 60, label: '60' },
               { v: 90, label: '90' },
               { v: 120, label: '120' },
+              { v: 144, label: '144' },
               { v: 0, label: tr.fpsAuto },
             ],
             s.fpsLimit
@@ -1871,7 +2128,6 @@ export class UIManager {
     bindRange('#s-amb', '#v-amb', (v) => `${Math.round(v * 100)}%`, (v) => this.engine.settings.update({ ambienceVolume: v }));
     bindRange('#s-ui', '#v-ui', (v) => `${Math.round(v * 100)}%`, (v) => this.engine.settings.update({ uiVolume: v }));
 
-    // 4-digit Developer Code handlers
     const devInput = this.settingsEl.querySelector<HTMLInputElement>('#s-dev-code');
     const applyDev = () => {
       if (!devInput) return;
@@ -1886,6 +2142,8 @@ export class UIManager {
         this.renderMainMenu();
         this.renderSettingsModal();
         if (this.armoryOpen) this.updateArmoryDynamic();
+        if (this.campOpen) this.renderCampModal();
+        if (this.zonesOpen) this.renderZonesModal();
       } else {
         this.playUiClick();
         this.devFeedback = { text: curTr.devCodeInvalid, ok: false };
@@ -1913,12 +2171,13 @@ export class UIManager {
   private renderVictory(h: HudState): void {
     const tr = getTranslations(this.engine.settings.get().language);
     const bd = h.lastVictoryBreakdown;
+    const xpPart = bd?.xpEarned ? ` · +${bd.xpEarned} XP (${tr.levelLabel} ${h.playerLevel})` : '';
     const rewardHtml =
       h.lastVictoryReward > 0
-        ? `<div class="victory-reward">+${h.lastVictoryReward} ${tr.currencyJt}${h.crystalsRunEarned > 0 ? ` · +${h.crystalsRunEarned} ◈` : ''} · ${tr.creditsLabel}: ${h.credits} ${tr.currencyJt} / ${h.crystals} ◈</div>`
+        ? `<div class="victory-reward">+${h.lastVictoryReward} ${tr.currencyJt}${h.crystalsRunEarned > 0 ? ` · +${h.crystalsRunEarned} ◈` : ''}${xpPart}</div>`
         : '';
     const pctHtml =
-      bd && (h.modeKind === 'raid' || h.modeKind === 'contract')
+      bd && (h.modeKind === 'raid' || h.modeKind === 'contract' || h.modeKind === 'defense')
         ? `<div class="victory-raid-progress">${tr.raidProgressHint(bd.percentOfAvgWeapon)}</div>`
         : '';
     const adBtnHtml =
@@ -1995,7 +2254,6 @@ export class UIManager {
       const saveLast = this.engine.saves.getData().lastStage;
       if (this.engine.saves.isStageUnlocked(saveLast)) {
         this.selectedStageId = saveLast;
-        this.activeModeTab = saveLast >= 200 ? 'contract' : saveLast >= 100 ? 'raid' : 'campaign';
       }
       this.applyLanguageAndLayout();
     }
@@ -2089,6 +2347,46 @@ export class UIManager {
     if (c.hpColor !== hpColor) {
       c.hpColor = hpColor;
       this.hudHpFill.style.background = hpColor;
+    }
+
+    // Solo player level & crouch status
+    const lvKey = `${h.playerLevel}:${Math.floor(h.playerXp / 10)}`;
+    if (c.lvKey !== lvKey) {
+      c.lvKey = lvKey;
+      this.hudLvPill.textContent = `${tr.levelLabel} ${h.playerLevel} · ${h.playerXp}/${h.xpNext}`;
+    }
+    const crouchShow = h.crouching ? 'inline-block' : 'none';
+    if (c.crouchShow !== crouchShow) {
+      c.crouchShow = crouchShow;
+      this.hudCrouchPill.style.display = crouchShow;
+    }
+
+    // Deployed squad HUD
+    const squadKey =
+      h.companionsHud.length > 0
+        ? `${h.squadOrder}|${h.companionsHud.map((m) => `${m.name}:${m.hp}:${m.downed ? 1 : 0}`).join(',')}`
+        : '';
+    if (c.squadKey !== squadKey) {
+      c.squadKey = squadKey;
+      if (h.companionsHud.length > 0) {
+        const orderLabel = h.squadOrder === 'hold' ? tr.squadHudHold : tr.squadHudFollow;
+        const rows = h.companionsHud
+          .map((m) => {
+            const pct = Math.max(0, Math.min(100, Math.round((m.hp / Math.max(1, m.maxHp)) * 100)));
+            return `
+              <div class="hud-squad-member ${m.downed ? 'downed' : ''}">
+                <span>${m.name}</span>
+                <div class="hud-squad-hp-bg"><div class="hud-squad-hp-fill" style="width:${pct}%"></div></div>
+                <span>${m.downed ? '0' : m.hp}</span>
+              </div>
+            `;
+          })
+          .join('');
+        this.hudSquadBox.innerHTML = `<div class="hud-squad-order"><span>[G] ${tr.touchSquad}</span><b>${orderLabel}</b></div>${rows}`;
+        this.hudSquadBox.style.display = 'flex';
+      } else {
+        this.hudSquadBox.style.display = 'none';
+      }
     }
 
     const hordeKey = h.hordeWave > 0 ? `${h.hordeWave}:${h.hordeAlive}:${h.hordeTargetWaves}` : '';
@@ -2251,6 +2549,8 @@ export class UIManager {
       !this.touch.visible &&
       !this.settingsOpen &&
       !this.armoryOpen &&
+      !this.campOpen &&
+      !this.zonesOpen &&
       !this.storyOpen &&
       !this.adOpen &&
       !this.editor.isOpen()

@@ -831,9 +831,515 @@ export class PropKit {
         const flame = new THREE.Mesh(this.track(new THREE.ConeGeometry(0.18, 0.82, 6)), flameMat);
         flame.position.y = 0.5;
         g.add(ember, flame);
-        const light = new THREE.PointLight('#ff9640', 10.5, 16, 1.5);
-        light.position.y = 0.9;
-        g.add(light);
+        break;
+      }
+
+      case 'palisade_wall': {
+        const len = def.length ?? 6.0;
+        const h = def.height ?? 3.4;
+        const count = Math.max(4, Math.round(len / 0.52));
+        const logGeo = this.cylGeo(0.22, 0.24, h - 0.35, 7);
+        const tipGeo = this.track(new THREE.ConeGeometry(0.22, 0.6, 7));
+        const tipMat = this.stdMat('#876b48', 0.88, 0.02);
+        for (let i = 0; i < count; i++) {
+          const lx = -len * 0.5 + (i + 0.5) * (len / count);
+          const jitter = ((i * 7) % 3 - 1) * 0.14;
+          const log = new THREE.Mesh(logGeo, this.mats.palisade_wood);
+          log.position.set(lx, (h - 0.35) * 0.5 + jitter * 0.4, (i % 2) * 0.04);
+          log.castShadow = true;
+          log.receiveShadow = true;
+          const tip = new THREE.Mesh(tipGeo, tipMat);
+          tip.position.set(lx, h - 0.08 + jitter * 0.4, (i % 2) * 0.04);
+          tip.castShadow = true;
+          g.add(log, tip);
+        }
+        for (const ry of [0.85, 2.25]) {
+          const brace = new THREE.Mesh(this.boxGeo(len, 0.16, 0.14), this.mats.timber);
+          brace.position.set(0, ry, -0.22);
+          g.add(brace);
+        }
+        addCol(len * 0.5, h * 0.5, 0.28, 'wood');
+        break;
+      }
+
+      case 'tent': {
+        const w = def.length ?? 4.6;
+        const d = def.scale ? def.scale * 3.8 : 3.8;
+        const h = def.height ?? 2.6;
+        const canvasMat = this.stdMat(def.color ?? '#4b553f', 0.92, 0.03);
+        const wallH = h * 0.52;
+        const sideL = new THREE.Mesh(this.boxGeo(w, wallH, 0.12), canvasMat);
+        sideL.position.set(0, wallH * 0.5, -d * 0.5);
+        sideL.castShadow = true;
+        const sideR = sideL.clone();
+        sideR.position.z = d * 0.5;
+        const backW = new THREE.Mesh(this.boxGeo(0.12, wallH, d), canvasMat);
+        backW.position.set(-w * 0.5, wallH * 0.5, 0);
+        const roofSpan = Math.hypot(d * 0.52, h * 0.48);
+        const roofPitch = Math.atan2(h * 0.48, d * 0.52);
+        const roofL = new THREE.Mesh(this.boxGeo(w + 0.35, 0.1, roofSpan), canvasMat);
+        roofL.position.set(0, wallH + h * 0.23, -d * 0.25);
+        roofL.rotation.x = roofPitch;
+        roofL.castShadow = true;
+        const roofR = new THREE.Mesh(this.boxGeo(w + 0.35, 0.1, roofSpan), canvasMat);
+        roofR.position.set(0, wallH + h * 0.23, d * 0.25);
+        roofR.rotation.x = -roofPitch;
+        roofR.castShadow = true;
+        const ridge = new THREE.Mesh(this.cylGeo(0.05, 0.05, w + 0.4, 6), this.mats.timber);
+        ridge.rotation.z = Math.PI * 0.5;
+        ridge.position.y = h - 0.06;
+        g.add(sideL, sideR, backW, roofL, roofR, ridge);
+        // Guy ropes / wooden stakes
+        for (const sx of [-w * 0.42, 0, w * 0.42]) {
+          for (const sz of [-1, 1]) {
+            const pole = new THREE.Mesh(this.cylGeo(0.04, 0.04, wallH + 0.15, 6), this.mats.timber);
+            pole.position.set(sx, (wallH + 0.15) * 0.5, sz * (d * 0.5 + 0.06));
+            g.add(pole);
+          }
+        }
+        addCol(w * 0.48, h * 0.45, d * 0.48, 'wood', true);
+        break;
+      }
+
+      case 'workbench_prop': {
+        const top = new THREE.Mesh(this.boxGeo(2.3, 0.12, 0.96), this.mats.wood);
+        top.position.y = 0.94;
+        top.castShadow = true;
+        top.receiveShadow = true;
+        g.add(top);
+        for (const [lx, lz] of [[-1.02, -0.38], [1.02, -0.38], [-1.02, 0.38], [1.02, 0.38]]) {
+          const leg = new THREE.Mesh(this.boxGeo(0.11, 0.9, 0.11), this.mats.metal_dark);
+          leg.position.set(lx, 0.45, lz);
+          g.add(leg);
+        }
+        const shelf = new THREE.Mesh(this.boxGeo(2.05, 0.06, 0.8), this.mats.metal_rust);
+        shelf.position.y = 0.28;
+        const vice = new THREE.Mesh(this.boxGeo(0.24, 0.22, 0.26), this.stdMat('#354c5c', 0.45, 0.78));
+        vice.position.set(-0.78, 1.11, 0.26);
+        const crate = new THREE.Mesh(this.boxGeo(0.62, 0.34, 0.44), this.mats.container_olive);
+        crate.position.set(0.55, 1.17, -0.1);
+        const pegboard = new THREE.Mesh(this.boxGeo(2.2, 0.85, 0.06), this.mats.metal_dark);
+        pegboard.position.set(0, 1.44, -0.45);
+        const lamp = new THREE.Mesh(this.boxGeo(0.55, 0.08, 0.14), this.track(new THREE.MeshBasicMaterial({ color: '#ffcb6b' })));
+        lamp.position.set(0, 1.82, -0.32);
+        g.add(shelf, vice, crate, pegboard, lamp);
+        addCol(1.16, 0.65, 0.5, 'metal', false);
+        break;
+      }
+
+      case 'generator_prop': {
+        const body = new THREE.Mesh(this.boxGeo(2.5, 1.45, 1.25), this.stdMat(def.color ?? '#9d2d24', 0.58, 0.48));
+        body.position.y = 0.86;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        const skid = new THREE.Mesh(this.boxGeo(2.7, 0.16, 1.38), this.mats.metal_dark);
+        skid.position.y = 0.08;
+        const stack = new THREE.Mesh(this.cylGeo(0.11, 0.13, 1.15, 8), this.mats.metal_rust);
+        stack.position.set(-0.85, 2.05, 0.18);
+        const grill = new THREE.Mesh(this.boxGeo(0.1, 1.0, 0.96), this.mats.metal_dark);
+        grill.position.set(1.26, 0.9, 0);
+        const gauge = new THREE.Mesh(this.boxGeo(0.45, 0.35, 0.08), this.track(new THREE.MeshBasicMaterial({ color: '#5ce68a' })));
+        gauge.position.set(0.35, 1.08, 0.63);
+        const spool = new THREE.Mesh(this.cylGeo(0.38, 0.38, 0.32, 10), this.mats.wood);
+        spool.rotation.x = Math.PI * 0.5;
+        spool.position.set(1.65, 0.38, 0.32);
+        g.add(body, skid, stack, grill, gauge, spool);
+        addCol(1.36, 0.85, 0.72, 'metal', false);
+        break;
+      }
+
+      case 'wrecked_car': {
+        const carMat = this.stdMat(def.color ?? '#58646e', 0.74, 0.42);
+        const rustHoodMat = this.mats.container_rust;
+        const lower = new THREE.Mesh(this.boxGeo(4.2, 0.68, 1.72), carMat);
+        lower.position.y = 0.58;
+        lower.castShadow = true;
+        lower.receiveShadow = true;
+        const cabin = new THREE.Mesh(this.boxGeo(2.05, 0.62, 1.54), carMat);
+        cabin.position.set(-0.15, 1.21, 0);
+        cabin.castShadow = true;
+        const hood = new THREE.Mesh(this.boxGeo(1.15, 0.08, 1.56), rustHoodMat);
+        hood.position.set(1.35, 0.98, 0);
+        hood.rotation.z = 0.14;
+        const windshield = new THREE.Mesh(this.boxGeo(0.06, 0.52, 1.44), this.mats.glass);
+        windshield.position.set(0.84, 1.18, 0);
+        windshield.rotation.z = -0.35;
+        g.add(lower, cabin, hood, windshield);
+        for (const [wx, wz] of [[-1.32, -0.84], [1.32, -0.84], [-1.32, 0.84], [1.32, 0.84]]) {
+          const tire = new THREE.Mesh(this.cylGeo(0.34, 0.34, 0.22, 12), this.mats.metal_dark);
+          tire.rotation.x = Math.PI * 0.5;
+          tire.position.set(wx, 0.34, wz);
+          g.add(tire);
+        }
+        addCol(2.15, 0.76, 0.92, 'metal', false);
+        break;
+      }
+
+      case 'wrecked_bus': {
+        // Rusted Soviet PAZ-672 hull
+        const hullMat = this.stdMat(def.color ?? '#8b743c', 0.76, 0.38);
+        const body = new THREE.Mesh(this.boxGeo(7.1, 1.25, 2.45), hullMat);
+        body.position.y = 0.96;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        const roof = new THREE.Mesh(this.boxGeo(6.95, 0.22, 2.4), this.mats.container_rust);
+        roof.position.y = 2.66;
+        roof.castShadow = true;
+        const stripe = new THREE.Mesh(this.boxGeo(7.14, 0.24, 2.47), this.stdMat('#3c5264', 0.72, 0.35));
+        stripe.position.y = 1.22;
+        g.add(body, roof, stripe);
+        // Window pillars & dirty glass bays
+        for (let px = -3.35; px <= 3.35; px += 1.34) {
+          for (const pz of [-1.18, 1.18]) {
+            const pillar = new THREE.Mesh(this.boxGeo(0.18, 1.0, 0.12), hullMat);
+            pillar.position.set(px, 2.08, pz);
+            g.add(pillar);
+          }
+        }
+        for (const pz of [-1.16, 1.16]) {
+          const pane = new THREE.Mesh(this.boxGeo(6.4, 0.85, 0.05), this.mats.glass);
+          pane.position.set(0, 2.08, pz);
+          g.add(pane);
+        }
+        for (const wx of [-2.05, 2.05]) {
+          for (const wz of [-1.12, 1.12]) {
+            const wheel = new THREE.Mesh(this.cylGeo(0.46, 0.46, 0.28, 12), this.mats.metal_dark);
+            wheel.rotation.x = Math.PI * 0.5;
+            wheel.position.set(wx, 0.46, wz);
+            g.add(wheel);
+          }
+        }
+        addCol(3.6, 1.4, 1.28, 'metal', false);
+        break;
+      }
+
+      case 'wrecked_truck': {
+        // GAZ-53 cargo truck
+        const cabMat = this.stdMat(def.color ?? '#4b5a42', 0.78, 0.36);
+        const bedMat = this.mats.wood;
+        const chassis = new THREE.Mesh(this.boxGeo(6.2, 0.28, 2.05), this.mats.metal_dark);
+        chassis.position.y = 0.64;
+        const cab = new THREE.Mesh(this.boxGeo(1.75, 1.45, 2.05), cabMat);
+        cab.position.set(1.9, 1.48, 0);
+        cab.castShadow = true;
+        const snout = new THREE.Mesh(this.boxGeo(0.95, 0.82, 1.78), cabMat);
+        snout.position.set(2.85, 1.18, 0);
+        snout.castShadow = true;
+        const bed = new THREE.Mesh(this.boxGeo(3.65, 0.92, 2.2), bedMat);
+        bed.position.set(-1.15, 1.24, 0);
+        bed.castShadow = true;
+        bed.receiveShadow = true;
+        g.add(chassis, cab, snout, bed);
+        for (const wx of [-2.15, -0.85, 2.25]) {
+          for (const wz of [-0.98, 0.98]) {
+            const w = new THREE.Mesh(this.cylGeo(0.46, 0.46, 0.28, 12), this.mats.metal_dark);
+            w.rotation.x = Math.PI * 0.5;
+            w.position.set(wx, 0.46, wz);
+            g.add(w);
+          }
+        }
+        addCol(3.2, 1.15, 1.15, 'metal', false);
+        break;
+      }
+
+      case 'tractor': {
+        const paint = this.stdMat(def.color ?? '#8b3528', 0.74, 0.45);
+        const body = new THREE.Mesh(this.boxGeo(2.8, 0.85, 1.05), paint);
+        body.position.set(0.35, 1.05, 0);
+        body.castShadow = true;
+        const cab = new THREE.Mesh(this.boxGeo(1.35, 1.38, 1.25), paint);
+        cab.position.set(-0.75, 1.85, 0);
+        cab.castShadow = true;
+        const exhaust = new THREE.Mesh(this.cylGeo(0.06, 0.07, 1.1, 8), this.mats.metal_rust);
+        exhaust.position.set(1.25, 1.95, 0.28);
+        g.add(body, cab, exhaust);
+        for (const wz of [-0.88, 0.88]) {
+          const rearW = new THREE.Mesh(this.cylGeo(0.76, 0.76, 0.36, 14), this.mats.metal_dark);
+          rearW.rotation.x = Math.PI * 0.5;
+          rearW.position.set(-0.78, 0.76, wz);
+          const frontW = new THREE.Mesh(this.cylGeo(0.44, 0.44, 0.24, 12), this.mats.metal_dark);
+          frontW.rotation.x = Math.PI * 0.5;
+          frontW.position.set(1.25, 0.44, wz * 0.82);
+          g.add(rearW, frontW);
+        }
+        addCol(1.85, 1.2, 1.08, 'metal', false);
+        break;
+      }
+
+      case 'gas_station': {
+        // Forecourt canopy on 4 pillars + 2 fuel islands + pumps + kiosk booth
+        const w = def.length ?? 13.0;
+        const d = 8.4;
+        const h = 4.6;
+        const roof = new THREE.Mesh(this.boxGeo(w, 0.62, d), this.mats.concrete);
+        roof.position.y = h;
+        roof.castShadow = true;
+        roof.receiveShadow = true;
+        const trim = new THREE.Mesh(this.boxGeo(w + 0.16, 0.26, d + 0.16), this.stdMat('#9c3329', 0.65, 0.3));
+        trim.position.y = h + 0.22;
+        g.add(roof, trim);
+        for (const [px, pz] of [[-w * 0.34, -d * 0.32], [w * 0.34, -d * 0.32], [-w * 0.34, d * 0.32], [w * 0.34, d * 0.32]]) {
+          const col = new THREE.Mesh(this.boxGeo(0.46, h, 0.46), this.mats.metal_rust);
+          col.position.set(px, h * 0.5, pz);
+          col.castShadow = true;
+          g.add(col);
+          physics.addBox({
+            minX: def.x + px - 0.26,
+            maxX: def.x + px + 0.26,
+            minY: def.y,
+            maxY: def.y + h,
+            minZ: def.z + pz - 0.26,
+            maxZ: def.z + pz + 0.26,
+            surface: 'metal',
+            penetrable: false,
+            blocksMovement: true,
+            blocksSight: false,
+          });
+        }
+        // Fuel pumps on center curb
+        const pumpMat = this.stdMat('#b3382c', 0.55, 0.4);
+        for (const fx of [-2.4, 2.4]) {
+          const curb = new THREE.Mesh(this.boxGeo(2.2, 0.2, 1.15), this.mats.concrete);
+          curb.position.set(fx, 0.1, 0);
+          const pump = new THREE.Mesh(this.boxGeo(0.85, 1.55, 0.52), pumpMat);
+          pump.position.set(fx, 0.96, 0);
+          pump.castShadow = true;
+          g.add(curb, pump);
+          physics.addBox({
+            minX: def.x + fx - 0.52,
+            maxX: def.x + fx + 0.52,
+            minY: def.y,
+            maxY: def.y + 1.7,
+            minZ: def.z - 0.35,
+            maxZ: def.z + 0.35,
+            surface: 'metal',
+            penetrable: false,
+            blocksMovement: true,
+            blocksSight: false,
+          });
+        }
+        break;
+      }
+
+      case 'ruined_house': {
+        const w = def.length ?? 7.4;
+        const d = def.scale ? def.scale * 5.6 : 5.6;
+        const h = def.height ?? 3.6;
+        const base = new THREE.Mesh(this.boxGeo(w + 0.4, 0.35, d + 0.4), this.mats.concrete);
+        base.position.y = 0.175;
+        const wallMat = this.mats.cabin_log;
+        const wallFront = new THREE.Mesh(this.boxGeo(w, h * 0.72, 0.36), wallMat);
+        wallFront.position.set(0, 0.35 + h * 0.36, d * 0.5);
+        wallFront.castShadow = true;
+        const wallBack = new THREE.Mesh(this.boxGeo(w, h, 0.36), wallMat);
+        wallBack.position.set(0, 0.35 + h * 0.5, -d * 0.5);
+        wallBack.castShadow = true;
+        const wallL = new THREE.Mesh(this.boxGeo(0.36, h * 0.88, d), wallMat);
+        wallL.position.set(-w * 0.5, 0.35 + h * 0.44, 0);
+        const wallR = new THREE.Mesh(this.boxGeo(0.36, h * 0.65, d), wallMat);
+        wallR.position.set(w * 0.5, 0.35 + h * 0.325, 0);
+        // Half-collapsed roof rafters
+        const roofL = new THREE.Mesh(this.boxGeo(w * 0.62, 0.18, d * 0.72), this.stdMat('#362c25', 0.9, 0.1));
+        roofL.position.set(-w * 0.2, 0.35 + h + 0.3, -d * 0.2);
+        roofL.rotation.x = 0.38;
+        roofL.rotation.z = -0.09;
+        g.add(base, wallFront, wallBack, wallL, wallR, roofL);
+        addCol(w * 0.5, h * 0.5, d * 0.5, 'wood', true);
+        break;
+      }
+
+      case 'ruined_church': {
+        // Weathered village stone church with bell tower & gold Orthodox cross
+        const naveW = 8.4;
+        const naveD = 11.2;
+        const naveH = 5.4;
+        const stoneMat = this.mats.rock;
+        const trimMat = this.mats.concrete;
+        const domeMat = this.stdMat('#2a424d', 0.45, 0.65);
+        const goldMat = this.stdMat('#d8a63c', 0.32, 0.85);
+
+        const floor = new THREE.Mesh(this.boxGeo(naveW + 0.8, 0.45, naveD + 0.8), trimMat);
+        floor.position.y = 0.22;
+        const nave = new THREE.Mesh(this.boxGeo(naveW, naveH, naveD), stoneMat);
+        nave.position.set(0, naveH * 0.5 + 0.4, 0);
+        nave.castShadow = true;
+        nave.receiveShadow = true;
+        // Bell tower rising from south facade
+        const tower = new THREE.Mesh(this.boxGeo(4.2, 10.2, 4.2), stoneMat);
+        tower.position.set(0, 5.1, naveD * 0.5 + 1.4);
+        tower.castShadow = true;
+        // Onion cupola + gold cross
+        const cupola = new THREE.Mesh(this.track(new THREE.SphereGeometry(1.55, 12, 10)), domeMat);
+        cupola.scale.set(1, 1.35, 1);
+        cupola.position.set(0, 11.2, naveD * 0.5 + 1.4);
+        const spire = new THREE.Mesh(this.cylGeo(0.06, 0.1, 2.2, 6), goldMat);
+        spire.position.set(0, 13.4, naveD * 0.5 + 1.4);
+        const crossArm = new THREE.Mesh(this.boxGeo(0.95, 0.08, 0.08), goldMat);
+        crossArm.position.set(0, 13.85, naveD * 0.5 + 1.4);
+        g.add(floor, nave, tower, cupola, spire, crossArm);
+        addCol(naveW * 0.5, naveH * 0.55, naveD * 0.5 + 1.5, 'concrete', false);
+        break;
+      }
+
+      case 'stone_well': {
+        const ring = new THREE.Mesh(this.cylGeo(1.05, 1.12, 0.95, 12), this.mats.rock);
+        ring.position.y = 0.475;
+        ring.castShadow = true;
+        ring.receiveShadow = true;
+        const inner = new THREE.Mesh(this.cylGeo(0.84, 0.84, 0.98, 10), this.stdMat('#0a0e12', 0.95, 0.0));
+        inner.position.y = 0.48;
+        g.add(ring, inner);
+        for (const px of [-0.95, 0.95]) {
+          const post = new THREE.Mesh(this.cylGeo(0.08, 0.09, 2.15, 7), this.mats.timber);
+          post.position.set(px, 1.1, 0);
+          g.add(post);
+        }
+        const roofL = new THREE.Mesh(this.boxGeo(2.3, 0.1, 1.1), this.mats.wood);
+        roofL.position.set(0, 2.38, -0.4);
+        roofL.rotation.x = 0.46;
+        const roofR = new THREE.Mesh(this.boxGeo(2.3, 0.1, 1.1), this.mats.wood);
+        roofR.position.set(0, 2.38, 0.4);
+        roofR.rotation.x = -0.46;
+        const axle = new THREE.Mesh(this.cylGeo(0.07, 0.07, 1.85, 8), this.mats.timber);
+        axle.rotation.z = Math.PI * 0.5;
+        axle.position.y = 1.65;
+        g.add(roofL, roofR, axle);
+        addCol(1.12, 0.75, 1.12, 'concrete', false);
+        break;
+      }
+
+      case 'minecart': {
+        const tubMat = this.mats.container_rust;
+        const tub = new THREE.Mesh(this.boxGeo(1.75, 0.78, 1.08), tubMat);
+        tub.position.y = 0.78;
+        tub.castShadow = true;
+        tub.receiveShadow = true;
+        const rim = new THREE.Mesh(this.boxGeo(1.84, 0.09, 1.16), this.mats.metal_dark);
+        rim.position.y = 1.16;
+        const coal = new THREE.Mesh(this.track(new THREE.DodecahedronGeometry(0.55, 0)), this.mats.rock);
+        coal.scale.set(1.35, 0.55, 0.78);
+        coal.position.y = 1.14;
+        const oreGlow = new THREE.Mesh(
+          this.track(new THREE.OctahedronGeometry(0.22, 0)),
+          this.track(new THREE.MeshBasicMaterial({ color: def.color ?? '#42f5d8' }))
+        );
+        oreGlow.position.set(0.24, 1.32, 0.08);
+        g.add(tub, rim, coal, oreGlow);
+        for (const [wx, wz] of [[-0.55, -0.52], [0.55, -0.52], [-0.55, 0.52], [0.55, 0.52]]) {
+          const wheel = new THREE.Mesh(this.cylGeo(0.22, 0.22, 0.1, 10), this.mats.metal_dark);
+          wheel.rotation.x = Math.PI * 0.5;
+          wheel.position.set(wx, 0.22, wz);
+          g.add(wheel);
+        }
+        addCol(0.92, 0.62, 0.58, 'metal', false);
+        break;
+      }
+
+      case 'crystal_cluster': {
+        const sc = def.scale ?? 1.0;
+        const hex = def.color ?? '#42f5d8';
+        const cMat = this.track(
+          new THREE.MeshStandardMaterial({
+            color: hex,
+            emissive: hex,
+            emissiveIntensity: 1.45,
+            roughness: 0.15,
+            metalness: 0.35,
+          })
+        );
+        const shardGeo = this.track(new THREE.OctahedronGeometry(0.24 * sc, 0));
+        const offsets: Array<[number, number, number, number, number]> = [
+          [0, 0.38 * sc, 0, 0.1, 0.05],
+          [-0.22 * sc, 0.28 * sc, 0.14 * sc, 0.35, -0.4],
+          [0.24 * sc, 0.32 * sc, -0.1 * sc, -0.25, 0.45],
+        ];
+        for (const [sx, sy, sz, rx, rz] of offsets) {
+          const shard = new THREE.Mesh(shardGeo, cMat);
+          shard.position.set(sx, sy, sz);
+          shard.rotation.set(rx, 0, rz);
+          shard.scale.set(0.6, 1.85, 0.6);
+          g.add(shard);
+        }
+        break;
+      }
+
+      case 'mountain_cliff': {
+        const sc = def.scale ?? 1.0;
+        const h = (def.height ?? 14) * sc;
+        const r = 4.6 * sc;
+        const crag = new THREE.Mesh(this.track(new THREE.ConeGeometry(r, h, 7)), this.mats.snow_rock);
+        crag.position.y = h * 0.5;
+        crag.castShadow = true;
+        crag.receiveShadow = true;
+        const shoulder = new THREE.Mesh(this.track(new THREE.DodecahedronGeometry(r * 0.68, 0)), this.mats.rock);
+        shoulder.position.set(r * 0.55, h * 0.24, r * 0.2);
+        shoulder.scale.set(1.2, 0.85, 1.1);
+        g.add(crag, shoulder);
+        if (def.collide !== false) addCol(r * 0.72, h * 0.42, r * 0.72, 'concrete', false);
+        break;
+      }
+
+      case 'snow_pine': {
+        const sc = def.scale ?? 1.0;
+        const h = (def.height ?? 10.5) * sc;
+        const trunk = new THREE.Mesh(this.cylGeo(0.2 * sc, 0.34 * sc, h * 0.6, 8), this.mats.bark);
+        trunk.position.y = h * 0.3;
+        trunk.castShadow = true;
+        g.add(trunk);
+        const pineMat = this.stdMat('#1d3326', 0.9, 0.02);
+        const snowMat = this.mats.snow;
+        for (let i = 0; i < 4; i++) {
+          const t = i / 3;
+          const rad = (2.6 - t * 1.45) * sc;
+          const th = (2.7 - t * 0.45) * sc;
+          const cone = new THREE.Mesh(this.track(new THREE.ConeGeometry(rad, th, 9)), pineMat);
+          cone.position.y = h * (0.34 + t * 0.19);
+          cone.castShadow = true;
+          const cap = new THREE.Mesh(this.track(new THREE.ConeGeometry(rad * 0.78, th * 0.42, 9)), snowMat);
+          cap.position.y = h * (0.34 + t * 0.19) + th * 0.32;
+          g.add(cone, cap);
+        }
+        if (def.collide !== false) addCol(0.36 * sc, 2.2, 0.36 * sc, 'wood');
+        break;
+      }
+
+      case 'bunker_pillbox': {
+        const body = new THREE.Mesh(this.boxGeo(5.6, 2.5, 4.8), this.mats.concrete);
+        body.position.y = 1.25;
+        body.castShadow = true;
+        body.receiveShadow = true;
+        const roof = new THREE.Mesh(this.boxGeo(6.1, 0.48, 5.3), this.mats.snow_rock);
+        roof.position.y = 2.65;
+        const slit = new THREE.Mesh(this.boxGeo(3.8, 0.36, 0.35), this.stdMat('#0c0f12', 0.95, 0.1));
+        slit.position.set(0, 1.45, 2.28);
+        const sandbag = new THREE.Mesh(this.boxGeo(4.8, 0.55, 0.55), this.stdMat('#786e54', 0.92, 0.02));
+        sandbag.position.set(0, 0.28, 2.65);
+        g.add(body, roof, slit, sandbag);
+        addCol(2.9, 1.45, 2.5, 'concrete', false);
+        break;
+      }
+
+      case 'streetlamp_crooked': {
+        const h = def.height ?? 6.4;
+        const tiltGroup = new THREE.Group();
+        tiltGroup.rotation.z = 0.11;
+        tiltGroup.rotation.x = -0.05;
+        const pole = new THREE.Mesh(this.cylGeo(0.09, 0.14, h, 8), this.mats.concrete);
+        pole.position.y = h * 0.5;
+        pole.castShadow = true;
+        const arm = new THREE.Mesh(this.boxGeo(1.65, 0.1, 0.1), this.mats.metal_rust);
+        arm.position.set(0.75, h - 0.12, 0);
+        arm.rotation.z = -0.22;
+        const head = new THREE.Mesh(this.boxGeo(0.54, 0.18, 0.32), this.mats.metal_dark);
+        head.position.set(1.48, h - 0.3, 0);
+        // Hanging slack wire
+        const wire = new THREE.Mesh(this.cylGeo(0.015, 0.015, 4.2, 5), this.mats.metal_dark);
+        wire.rotation.z = Math.PI * 0.5;
+        wire.rotation.y = 0.4;
+        wire.position.set(-2.0, h * 0.72, 0.4);
+        tiltGroup.add(pole, arm, head, wire);
+        g.add(tiltGroup);
+        addCol(0.18, h * 0.5, 0.18, 'concrete', false);
         break;
       }
     }
@@ -1129,6 +1635,57 @@ export class PropKit {
       g.add(led);
       beacon = this.makeBeacon('#ff3322', 0.65);
       g.add(beacon);
+    } else if (def.kind === 'weapon_cache') {
+      const base = new THREE.Mesh(this.boxGeo(1.08, 0.36, 0.56), this.mats.container_olive);
+      base.position.y = 0.18;
+      base.castShadow = true;
+      const lid = new THREE.Mesh(this.boxGeo(1.06, 0.1, 0.52), this.mats.metal_dark);
+      lid.position.set(0, 0.44, -0.22);
+      lid.rotation.x = -0.65;
+      const trim = new THREE.Mesh(this.boxGeo(1.1, 0.06, 0.58), this.mats.hazard);
+      trim.position.y = 0.28;
+      const gun = new THREE.Mesh(this.boxGeo(0.72, 0.14, 0.09), this.stdMat('#2c333c', 0.4, 0.85, { emissive: '#a6621c', emissiveIntensity: 0.45 }));
+      gun.position.set(0, 0.42, 0.04);
+      gun.rotation.y = 0.18;
+      g.add(base, lid, trim, gun);
+      beacon = this.makeBeacon('#ffae42', 0.92);
+      g.add(beacon);
+    } else if (def.kind === 'survivor_npc') {
+      const torso = new THREE.Mesh(this.boxGeo(0.46, 0.65, 0.32), this.stdMat('#3c4a3e', 0.8, 0.12));
+      torso.position.y = 0.72;
+      torso.rotation.x = 0.22;
+      const legs = new THREE.Mesh(this.boxGeo(0.44, 0.42, 0.44), this.stdMat('#2c343d', 0.85, 0.08));
+      legs.position.y = 0.22;
+      const head = new THREE.Mesh(this.track(new THREE.SphereGeometry(0.16, 8, 8)), this.stdMat('#c8a484', 0.78, 0.02));
+      head.position.set(0, 1.18, 0.08);
+      const pack = new THREE.Mesh(this.boxGeo(0.36, 0.44, 0.18), this.mats.container_rust);
+      pack.position.set(0, 0.76, -0.2);
+      const flare = new THREE.Mesh(this.cylGeo(0.03, 0.03, 0.2, 6), this.track(new THREE.MeshBasicMaterial({ color: '#45e6ff' })));
+      flare.position.set(0.34, 0.1, 0.28);
+      g.add(torso, legs, head, pack, flare);
+      beacon = this.makeBeacon('#45e6ff', 1.65);
+      g.add(beacon);
+    } else if (def.kind === 'zone_portal') {
+      const postL = new THREE.Mesh(this.boxGeo(0.28, 2.5, 0.28), this.mats.metal_dark);
+      postL.position.set(-1.1, 1.25, 0);
+      const postR = postL.clone();
+      postR.position.x = 1.1;
+      const bar = new THREE.Mesh(this.boxGeo(2.5, 0.3, 0.32), this.mats.hazard);
+      bar.position.y = 2.48;
+      const pad = new THREE.Mesh(this.boxGeo(2.0, 0.06, 1.4), this.track(new THREE.MeshBasicMaterial({ color: '#3ef0d0', transparent: true, opacity: 0.48 })));
+      pad.position.y = 0.04;
+      g.add(postL, postR, bar, pad);
+      beacon = this.makeBeacon('#44ff88', 2.85);
+      g.add(beacon);
+    } else if (def.kind === 'supply_crate') {
+      const crate = new THREE.Mesh(this.boxGeo(0.68, 0.42, 0.48), this.mats.wood);
+      crate.position.y = 0.21;
+      crate.castShadow = true;
+      const band = new THREE.Mesh(this.boxGeo(0.7, 0.06, 0.5), this.stdMat('#4c8c54', 0.55, 0.3));
+      band.position.y = 0.24;
+      g.add(crate, band);
+      beacon = this.makeBeacon('#78eb8c', 0.72);
+      g.add(beacon);
     }
 
     return { mesh: g, beacon };
@@ -1145,10 +1702,8 @@ export class PropKit {
 
   public createLampFixture(
     kind: 'flood' | 'fluorescent' | 'beacon' | 'bulb',
-    colorHex: number,
-    intensity: number,
-    distance: number
-  ): { group: THREE.Group; light: THREE.PointLight; bulbMat: THREE.MeshStandardMaterial } {
+    colorHex: number
+  ): { group: THREE.Group; bulbMat: THREE.MeshStandardMaterial } {
     const group = new THREE.Group();
     const bulbMat = this.track(
       new THREE.MeshStandardMaterial({
@@ -1181,11 +1736,7 @@ export class PropKit {
       group.add(bulb);
     }
 
-    const light = new THREE.PointLight(colorHex, intensity, distance, 1.6);
-    light.position.y = kind === 'flood' ? -0.45 : -0.18;
-    group.add(light);
-
-    return { group, light, bulbMat };
+    return { group, bulbMat };
   }
 
   public dispose(): void {

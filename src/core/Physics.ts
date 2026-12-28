@@ -201,6 +201,10 @@ function intersectRayEnemy(
   return { kind: 'enemy', t, point, normal, enemy, isHeadshot: false };
 }
 
+const CELL_SIZE = 8;
+const GRID_OFFSET = 512;
+const GRID_STRIDE = 2048;
+
 export class PhysicsWorld {
   public boxes: WorldBox[] = [];
   public floorSurfaces: Array<{
@@ -212,10 +216,153 @@ export class PhysicsWorld {
     surface: SurfaceType;
   }> = [];
 
+  private spatialGrid = new Map<number, number[]>();
+  private globalBoxIndices: number[] = [];
+  private boxStamps: number[] = [];
+  private queryStamp = 1;
+  private spatialDirty = true;
+  private readonly candidateScratch: number[] = [];
+
   public addBox(box: Omit<WorldBox, 'active'> & { active?: boolean }): WorldBox {
     const full: WorldBox = { active: true, ...box };
     this.boxes.push(full);
+    this.spatialDirty = true;
     return full;
+  }
+
+  public rebuildSpatialIndex(): void {
+    this.spatialGrid.clear();
+    this.globalBoxIndices.length = 0;
+    const len = this.boxes.length;
+    this.boxStamps = new Array<number>(len).fill(0);
+    this.queryStamp = 1;
+
+    for (let i = 0; i < len; i++) {
+      const b = this.boxes[i];
+      const cx0 = Math.floor(b.minX / CELL_SIZE);
+      const cx1 = Math.floor(b.maxX / CELL_SIZE);
+      const cz0 = Math.floor(b.minZ / CELL_SIZE);
+      const cz1 = Math.floor(b.maxZ / CELL_SIZE);
+      const cellCount = (cx1 - cx0 + 1) * (cz1 - cz0 + 1);
+      if (cellCount > 64) {
+        this.globalBoxIndices.push(i);
+        continue;
+      }
+      for (let cx = cx0; cx <= cx1; cx++) {
+        for (let cz = cz0; cz <= cz1; cz++) {
+          const key = (cx + GRID_OFFSET) * GRID_STRIDE + (cz + GRID_OFFSET);
+          let bucket = this.spatialGrid.get(key);
+          if (!bucket) {
+            bucket = [];
+            this.spatialGrid.set(key, bucket);
+          }
+          bucket.push(i);
+        }
+      }
+    }
+    this.spatialDirty = false;
+  }
+
+  private ensureSpatialIndex(): void {
+    if (this.spatialDirty || this.boxStamps.length !== this.boxes.length) {
+      this.rebuildSpatialIndex();
+    }
+  }
+
+  private collectBoxesInAABB(minX: number, maxX: number, minZ: number, maxZ: number): number[] {
+    this.ensureSpatialIndex();
+    this.queryStamp += 1;
+    const stamp = this.queryStamp;
+    const out = this.candidateScratch;
+    out.length = 0;
+
+    for (let i = 0; i < this.globalBoxIndices.length; i++) {
+      const idx = this.globalBoxIndices[i];
+      this.boxStamps[idx] = stamp;
+      out.push(idx);
+    }
+
+    const cx0 = Math.floor(minX / CELL_SIZE);
+    const cx1 = Math.floor(maxX / CELL_SIZE);
+    const cz0 = Math.floor(minZ / CELL_SIZE);
+    const cz1 = Math.floor(maxZ / CELL_SIZE);
+
+    for (let cx = cx0; cx <= cx1; cx++) {
+      for (let cz = cz0; cz <= cz1; cz++) {
+        const bucket = this.spatialGrid.get((cx + GRID_OFFSET) * GRID_STRIDE + (cz + GRID_OFFSET));
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const idx = bucket[k];
+          if (this.boxStamps[idx] !== stamp) {
+            this.boxStamps[idx] = stamp;
+            out.push(idx);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  private collectBoxesAlongRay(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): number[] {
+    this.ensureSpatialIndex();
+    this.queryStamp += 1;
+    const stamp = this.queryStamp;
+    const out = this.candidateScratch;
+    out.length = 0;
+
+    for (let i = 0; i < this.globalBoxIndices.length; i++) {
+      const idx = this.globalBoxIndices[i];
+      this.boxStamps[idx] = stamp;
+      out.push(idx);
+    }
+
+    let cx = Math.floor(origin.x / CELL_SIZE);
+    let cz = Math.floor(origin.z / CELL_SIZE);
+
+    const addCell = (gx: number, gz: number) => {
+      const bucket = this.spatialGrid.get((gx + GRID_OFFSET) * GRID_STRIDE + (gz + GRID_OFFSET));
+      if (!bucket) return;
+      for (let k = 0; k < bucket.length; k++) {
+        const idx = bucket[k];
+        if (this.boxStamps[idx] !== stamp) {
+          this.boxStamps[idx] = stamp;
+          out.push(idx);
+        }
+      }
+    };
+
+    addCell(cx, cz);
+
+    const stepX = dir.x > 1e-7 ? 1 : dir.x < -1e-7 ? -1 : 0;
+    const stepZ = dir.z > 1e-7 ? 1 : dir.z < -1e-7 ? -1 : 0;
+    if (stepX === 0 && stepZ === 0) return out;
+
+    const tDeltaX = stepX !== 0 ? CELL_SIZE / Math.abs(dir.x) : Infinity;
+    const tDeltaZ = stepZ !== 0 ? CELL_SIZE / Math.abs(dir.z) : Infinity;
+
+    let tMaxX = Infinity;
+    if (stepX > 0) tMaxX = ((cx + 1) * CELL_SIZE - origin.x) / dir.x;
+    else if (stepX < 0) tMaxX = (origin.x - cx * CELL_SIZE) / -dir.x;
+
+    let tMaxZ = Infinity;
+    if (stepZ > 0) tMaxZ = ((cz + 1) * CELL_SIZE - origin.z) / dir.z;
+    else if (stepZ < 0) tMaxZ = (origin.z - cz * CELL_SIZE) / -dir.z;
+
+    const maxSteps = Math.ceil(maxDist / CELL_SIZE) * 2 + 6;
+    for (let step = 0; step < maxSteps; step++) {
+      if (tMaxX < tMaxZ) {
+        if (tMaxX > maxDist) break;
+        cx += stepX;
+        tMaxX += tDeltaX;
+      } else {
+        if (tMaxZ > maxDist) break;
+        cz += stepZ;
+        tMaxZ += tDeltaZ;
+      }
+      addCell(cx, cz);
+    }
+
+    return out;
   }
 
   public addFloor(minX: number, maxX: number, minZ: number, maxZ: number, y: number, surface: SurfaceType): void {
@@ -238,9 +385,10 @@ export class PhysicsWorld {
 
   /** Lowest solid ceiling/catwalk underside directly above player footprint */
   public getCeilingAt(x: number, z: number, footY: number, radius = 0.28): number {
+    const candidates = this.collectBoxesInAABB(x - radius, x + radius, z - radius, z + radius);
     let minCeil = Infinity;
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i];
+    for (let i = 0; i < candidates.length; i++) {
+      const b = this.boxes[candidates[i]];
       if (!b.active || (!b.blocksMovement && !b.blocksSight)) continue;
       if (b.minY < footY + 0.65) continue;
       if (x + radius <= b.minX || x - radius >= b.maxX) continue;
@@ -261,10 +409,16 @@ export class PhysicsWorld {
     const footY = pos.y + 0.14; // allow stepping up small curbs/slabs
     const headY = pos.y + height;
 
+    const minX = Math.min(pos.x, pos.x + dx) - radius - 0.5;
+    const maxX = Math.max(pos.x, pos.x + dx) + radius + 0.5;
+    const minZ = Math.min(pos.z, pos.z + dz) - radius - 0.5;
+    const maxZ = Math.max(pos.z, pos.z + dz) + radius + 0.5;
+    const candidates = this.collectBoxesInAABB(minX, maxX, minZ, maxZ);
+
     // X axis
     pos.x += dx;
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i];
+    for (let i = 0; i < candidates.length; i++) {
+      const b = this.boxes[candidates[i]];
       if (!b.active || !b.blocksMovement) continue;
       if (headY <= b.minY || footY >= b.maxY) continue;
       if (pos.z + radius <= b.minZ || pos.z - radius >= b.maxZ) continue;
@@ -278,8 +432,8 @@ export class PhysicsWorld {
 
     // Z axis
     pos.z += dz;
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i];
+    for (let i = 0; i < candidates.length; i++) {
+      const b = this.boxes[candidates[i]];
       if (!b.active || !b.blocksMovement) continue;
       if (headY <= b.minY || footY >= b.maxY) continue;
       if (pos.x + radius <= b.minX || pos.x - radius >= b.maxX) continue;
@@ -301,8 +455,9 @@ export class PhysicsWorld {
     if (dist < 1e-4) return true;
     tmpLosDir.multiplyScalar(1 / dist);
 
-    for (let i = 0; i < this.boxes.length; i++) {
-      const b = this.boxes[i];
+    const candidates = this.collectBoxesAlongRay(from, tmpLosDir, dist);
+    for (let i = 0; i < candidates.length; i++) {
+      const b = this.boxes[candidates[i]];
       if (!b.active || !b.blocksSight) continue;
       if (this.hasBoxHitFast(from, tmpLosDir, b, dist - 0.12)) return false;
     }
@@ -369,8 +524,9 @@ export class PhysicsWorld {
       }
     }
 
-    for (let i = 0; i < this.boxes.length; i++) {
-      const box = this.boxes[i];
+    const candidates = this.collectBoxesAlongRay(origin, dir, maxDist);
+    for (let i = 0; i < candidates.length; i++) {
+      const box = this.boxes[candidates[i]];
       const res = intersectRayAABB(origin, dir, box, maxDist);
       if (!res) continue;
       hits.push({
@@ -392,9 +548,10 @@ export class PhysicsWorld {
   }
 
   public raycastWorldOnly(origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): RayBoxHit | null {
+    const candidates = this.collectBoxesAlongRay(origin, dir, maxDist);
     let best: RayBoxHit | null = null;
-    for (let i = 0; i < this.boxes.length; i++) {
-      const box = this.boxes[i];
+    for (let i = 0; i < candidates.length; i++) {
+      const box = this.boxes[candidates[i]];
       const res = intersectRayAABB(origin, dir, box, best ? best.t : maxDist);
       if (!res) continue;
       best = {

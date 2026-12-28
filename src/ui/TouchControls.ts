@@ -3,12 +3,11 @@ import { TouchLayoutMap } from '../core/SettingsManager';
 import { getTranslations, Language } from '../core/i18n';
 
 /**
- * Ergonomic landscape mobile touch controls:
+ * Ergonomic multi-touch mobile controls engineered for 2, 3, and 4-finger claw play:
  * - Floating left movement joystick with sprint threshold
- * - Right swipe look zone
- * - FIRE button supports dragging while held for seamless target tracking
- * - Context-sensitive INTERACT button appears only near doors/switches/items
- * - Supports custom normalized positions, scale, and opacity from SettingsManager
+ * - Isolated pointer-ID tracking across look zone, fire-drag, ADS, crouch, jump, and squad command
+ * - Delta clamping (+/-85px) prevents palm rejection or pointer-swap camera snaps
+ * - Blur & visibility guards ensure held buttons never get stuck
  */
 export class TouchControls {
   private root: HTMLDivElement;
@@ -22,6 +21,8 @@ export class TouchControls {
   private switchBtn: HTMLButtonElement;
   private flashBtn: HTMLButtonElement;
   private jumpBtn: HTMLButtonElement;
+  private crouchBtn: HTMLButtonElement;
+  private squadBtn: HTMLButtonElement;
   private interactBtn: HTMLButtonElement;
   private input: InputManager;
 
@@ -66,6 +67,8 @@ export class TouchControls {
     this.switchBtn = this.makeBtn('t-btn t-switch', '1–8');
     this.flashBtn = this.makeBtn('t-btn t-flash', 'СВЕТ');
     this.jumpBtn = this.makeBtn('t-btn t-jump', 'ПРЫЖОК');
+    this.crouchBtn = this.makeBtn('t-btn t-crouch', 'ПРИСЕД');
+    this.squadBtn = this.makeBtn('t-btn t-squad', 'ОТРЯД');
     this.interactBtn = this.makeBtn('t-btn t-interact', 'ДЕЙСТВИЕ');
 
     this.root.append(
@@ -80,16 +83,20 @@ export class TouchControls {
       this.switchBtn,
       this.flashBtn,
       this.jumpBtn,
+      this.crouchBtn,
+      this.squadBtn,
       this.interactBtn
     );
     container.appendChild(this.root);
 
-    // Floating left joystick
+    const clampDelta = (v: number): number => Math.max(-85, Math.min(85, v));
+
+    // Floating left joystick (multi-touch isolated)
     moveZone.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       if (this.movePointerId !== null) return;
       this.movePointerId = e.pointerId;
-      moveZone.setPointerCapture(e.pointerId);
+      try { moveZone.setPointerCapture(e.pointerId); } catch {}
       this.moveOriginX = e.clientX;
       this.moveOriginY = e.clientY;
       this.joyBase.style.left = `${e.clientX}px`;
@@ -123,18 +130,20 @@ export class TouchControls {
     moveZone.addEventListener('pointerup', endMove);
     moveZone.addEventListener('pointercancel', endMove);
 
-    // Right swipe look zone
+    // Right swipe look zone (independent pointer ID from claw action buttons)
     lookZone.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       if (this.lookPointerId !== null) return;
       this.lookPointerId = e.pointerId;
-      lookZone.setPointerCapture(e.pointerId);
+      try { lookZone.setPointerCapture(e.pointerId); } catch {}
       this.lookLastX = e.clientX;
       this.lookLastY = e.clientY;
     });
     lookZone.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.lookPointerId) return;
-      this.input.addTouchLook(e.clientX - this.lookLastX, e.clientY - this.lookLastY);
+      const dx = clampDelta(e.clientX - this.lookLastX);
+      const dy = clampDelta(e.clientY - this.lookLastY);
+      this.input.addTouchLook(dx, dy);
       this.lookLastX = e.clientX;
       this.lookLastY = e.clientY;
     });
@@ -148,8 +157,9 @@ export class TouchControls {
     // FIRE button with simultaneous drag-to-aim tracking
     this.fireBtn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
+      if (this.firePointerId !== null) return;
       this.firePointerId = e.pointerId;
-      this.fireBtn.setPointerCapture(e.pointerId);
+      try { this.fireBtn.setPointerCapture(e.pointerId); } catch {}
       this.fireLastX = e.clientX;
       this.fireLastY = e.clientY;
       this.fireBtn.classList.add('active');
@@ -157,7 +167,9 @@ export class TouchControls {
     });
     this.fireBtn.addEventListener('pointermove', (e) => {
       if (e.pointerId !== this.firePointerId) return;
-      this.input.addTouchLook(e.clientX - this.fireLastX, e.clientY - this.fireLastY);
+      const dx = clampDelta(e.clientX - this.fireLastX);
+      const dy = clampDelta(e.clientY - this.fireLastY);
+      this.input.addTouchLook(dx, dy);
       this.fireLastX = e.clientX;
       this.fireLastY = e.clientY;
     });
@@ -170,11 +182,23 @@ export class TouchControls {
     this.fireBtn.addEventListener('pointerup', endFire);
     this.fireBtn.addEventListener('pointercancel', endFire);
 
-    // ADS toggle button
+    // Independent claw action buttons
     this.adsBtn.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       const on = this.input.toggleTouchAds();
       this.adsBtn.classList.toggle('active', on);
+    });
+
+    this.crouchBtn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      const on = this.input.toggleTouchCrouch();
+      this.crouchBtn.classList.toggle('active', on);
+    });
+
+    this.squadBtn.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.input.triggerSquadCommand();
+      this.pulse(this.squadBtn);
     });
 
     this.kickBtn.addEventListener('pointerdown', (e) => {
@@ -207,6 +231,22 @@ export class TouchControls {
       this.input.triggerInteract();
       this.pulse(this.interactBtn);
     });
+
+    window.addEventListener('blur', () => this.resetActiveTouches());
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.resetActiveTouches();
+    });
+  }
+
+  private resetActiveTouches(): void {
+    this.movePointerId = null;
+    this.lookPointerId = null;
+    this.firePointerId = null;
+    this.joyBase.style.display = 'none';
+    this.joyGhost.style.opacity = '';
+    this.fireBtn.classList.remove('active');
+    this.input.setTouchFire(false);
+    this.input.setTouchMove(0, 0, false);
   }
 
   public applyLanguage(lang: Language): void {
@@ -218,6 +258,8 @@ export class TouchControls {
     this.switchBtn.textContent = tr.touchSwitch;
     this.flashBtn.textContent = tr.touchFlash;
     this.jumpBtn.textContent = tr.touchJump;
+    this.crouchBtn.textContent = tr.touchCrouch;
+    this.squadBtn.textContent = tr.touchSquad;
     if (!this.interactBtn.textContent) {
       this.interactBtn.textContent = tr.touchInteract;
     }
@@ -239,6 +281,8 @@ export class TouchControls {
     place(this.switchBtn, layout.switch);
     place(this.flashBtn, layout.flash);
     place(this.jumpBtn, layout.jump);
+    place(this.crouchBtn, layout.crouch);
+    place(this.squadBtn, layout.squad);
     place(this.interactBtn, layout.interact);
     place(this.joyGhost, layout.joystick);
     this.joyGhost.style.opacity = String(Math.min(0.45, layout.joystick.opacity * 0.45));
@@ -261,9 +305,11 @@ export class TouchControls {
     this.visible = show;
     this.root.style.display = show ? 'block' : 'none';
     if (!show) {
-      this.joyBase.style.display = 'none';
+      this.resetActiveTouches();
       this.adsBtn.classList.remove('active');
+      this.crouchBtn.classList.remove('active');
       this.input.setTouchAds(false);
+      this.input.setTouchCrouch(false);
     }
   }
 

@@ -4,6 +4,7 @@ export interface InputSnapshot {
   lookDeltaX: number;
   lookDeltaY: number;
   sprint: boolean;
+  crouch: boolean;
   fireHeld: boolean;
   fireJustPressed: boolean;
   adsHeld: boolean;
@@ -12,6 +13,7 @@ export interface InputSnapshot {
   interactJustPressed: boolean;
   flashlightJustPressed: boolean;
   switchWeaponJustPressed: boolean;
+  squadCommandJustPressed: boolean;
   selectWeapon: number | null;
   wheelDelta: -1 | 0 | 1;
   jumpJustPressed: boolean;
@@ -34,6 +36,7 @@ export class InputManager {
   private interactJust = false;
   private flashJust = false;
   private switchJust = false;
+  private squadJust = false;
   private jumpJust = false;
   private inspectJust = false;
   private armoryJust = false;
@@ -45,6 +48,7 @@ export class InputManager {
   private touchMoveX = 0;
   private touchMoveZ = 0;
   private touchSprint = false;
+  private touchCrouch = false;
   private touchFireHeld = false;
   private touchFireJust = false;
   private touchAdsToggled = false;
@@ -86,7 +90,7 @@ export class InputManager {
     }
   }
 
-  private clearHeldState(): void {
+  public clearHeldState(): void {
     this.keys.clear();
     this.mouseFireHeld = false;
     this.mouseFireJust = false;
@@ -161,6 +165,15 @@ export class InputManager {
     this.touchAdsToggled = held;
   }
 
+  public toggleTouchCrouch(): boolean {
+    this.touchCrouch = !this.touchCrouch;
+    return this.touchCrouch;
+  }
+
+  public setTouchCrouch(held: boolean): void {
+    this.touchCrouch = held;
+  }
+
   public triggerKick(): void {
     this.kickJust = true;
   }
@@ -179,6 +192,10 @@ export class InputManager {
 
   public triggerSwitchWeapon(): void {
     this.switchJust = true;
+  }
+
+  public triggerSquadCommand(): void {
+    this.squadJust = true;
   }
 
   public triggerJump(): void {
@@ -218,6 +235,7 @@ export class InputManager {
       lookDeltaX: (this.lookDX * 0.0022 * this.mouseSensitivity + this.touchLookDX * 0.0052 * this.touchSensitivity) * adsMult,
       lookDeltaY: (this.lookDY * 0.0022 * this.mouseSensitivity + this.touchLookDY * 0.0044 * this.touchSensitivity) * adsMult * ySign,
       sprint: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchSprint,
+      crouch: this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.touchCrouch,
       fireHeld: this.mouseFireHeld || this.touchFireHeld,
       fireJustPressed: this.mouseFireJust || this.touchFireJust,
       adsHeld: adsActive,
@@ -226,6 +244,7 @@ export class InputManager {
       interactJustPressed: this.interactJust,
       flashlightJustPressed: this.flashJust,
       switchWeaponJustPressed: this.switchJust,
+      squadCommandJustPressed: this.squadJust,
       selectWeapon: this.selectWeapon,
       wheelDelta: this.wheelDelta,
       jumpJustPressed: this.jumpJust,
@@ -246,6 +265,7 @@ export class InputManager {
     this.interactJust = false;
     this.flashJust = false;
     this.switchJust = false;
+    this.squadJust = false;
     this.jumpJust = false;
     this.inspectJust = false;
     this.armoryJust = false;
@@ -262,10 +282,22 @@ export class InputManager {
     window.addEventListener('mousemove', this.onMouseMove);
     this.canvas.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
+    window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: true });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('pointerlockchange', this.onPointerLock);
   }
+
+  private onWindowBlur = (): void => {
+    this.clearHeldState();
+  };
+
+  private onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.clearHeldState();
+    }
+  };
 
   private onKeyDown = (e: KeyboardEvent): void => {
     this.onFirstGesture?.();
@@ -291,6 +323,7 @@ export class InputManager {
       if (e.code === 'KeyE') this.interactJust = true;
       if (e.code === 'KeyL' || e.code === 'KeyT') this.flashJust = true;
       if (e.code === 'KeyQ') this.switchJust = true;
+      if (e.code === 'KeyG') this.squadJust = true;
       if (e.code === 'Space') this.jumpJust = true;
       if (e.code === 'KeyY' || e.code === 'KeyH') this.inspectJust = true;
       if (e.code === 'KeyB' || e.code === 'KeyU') this.armoryJust = true;
@@ -356,6 +389,8 @@ export class InputManager {
     window.removeEventListener('mousemove', this.onMouseMove);
     this.canvas.removeEventListener('mousedown', this.onMouseDown);
     window.removeEventListener('mouseup', this.onMouseUp);
+    window.removeEventListener('blur', this.onWindowBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.canvas.removeEventListener('wheel', this.onWheel);
     document.removeEventListener('pointerlockchange', this.onPointerLock);
   }

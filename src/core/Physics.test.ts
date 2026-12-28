@@ -17,8 +17,8 @@ test('PhysicsWorld blocks LOS and raycastShot when origin pokes inside a solid s
     blocksMovement: true,
     blocksSight: true,
   });
+  pw.rebuildSpatialIndex();
 
-  // Inside the wall looking out at the player
   const insideOrigin = new THREE.Vector3(0, 1.5, 0.8);
   const playerEye = new THREE.Vector3(0, 1.5, 8);
   assert.equal(pw.hasLineOfSight(insideOrigin, playerEye), false);
@@ -33,10 +33,8 @@ test('PhysicsWorld blocks LOS and raycastShot when origin pokes inside a solid s
 
 test('PhysicsWorld blocks vertical LOS through ground and elevated floor slabs', () => {
   const pw = new PhysicsWorld();
-  // Ground check
   assert.equal(pw.hasLineOfSight(new THREE.Vector3(0, 1.5, 0), new THREE.Vector3(0, -1.5, 0)), false);
 
-  // Elevated slab like MapBuilder generates for fl.y > 0.12
   pw.addFloor(-5, 5, -5, 5, 3.6, 'metal');
   pw.addBox({
     minX: -5,
@@ -50,7 +48,26 @@ test('PhysicsWorld blocks vertical LOS through ground and elevated floor slabs',
     blocksMovement: true,
     blocksSight: true,
   });
+  pw.rebuildSpatialIndex();
 
   assert.equal(pw.hasLineOfSight(new THREE.Vector3(0, 1.4, 0), new THREE.Vector3(0, 5.1, 0)), false);
   assert.equal(pw.getCeilingAt(0, 0, 0), 3.36);
+
+  // Spatial collision resolution keeps player outside wall bounds
+  const pos = new THREE.Vector3(0, 0, 0);
+  pw.addBox({
+    minX: 4,
+    maxX: 6,
+    minY: 0,
+    maxY: 3,
+    minZ: -2,
+    maxZ: 2,
+    surface: 'concrete',
+    penetrable: false,
+    blocksMovement: true,
+    blocksSight: true,
+  });
+  pw.rebuildSpatialIndex();
+  pw.resolveMove(pos, 4.2, 0, 0.36, 1.72);
+  assert.ok(pos.x <= 4 - 0.359, `Expected resolved X <= 3.64, got ${pos.x}`);
 });

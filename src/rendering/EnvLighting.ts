@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 
 export interface FlickerLightEntry {
-  light: THREE.PointLight;
+  x: number;
+  y: number;
+  z: number;
+  colorHex: number;
+  distance: number;
   bulbMat: THREE.MeshStandardMaterial;
   baseIntensity: number;
   baseEmissive: number;
@@ -11,15 +15,19 @@ export interface FlickerLightEntry {
   active: boolean;
 }
 
+const MAX_POOLED_POINT_LIGHTS = 5;
+
 /**
  * Sets up moody night-rain industrial atmosphere:
  * - Procedural PMREM environment map for crisp wet-asphalt & gunmetal reflections
  * - Cold moon directional light + hemisphere fill + exponential slate fog
- * - Lightweight rain volume looping around the player
+ * - Fixed 5-PointLight spatial pool bound to the nearest active lamps each frame
  * - Flickering lamp controller
  */
 export class EnvLighting {
   public readonly flickerLights: FlickerLightEntry[] = [];
+  private readonly lightPool: THREE.PointLight[] = [];
+  private readonly nearestPool: Array<{ entry: FlickerLightEntry; distSq: number; flickerMul: number }> = [];
   private rainPoints: THREE.Points;
   private rainGeo: THREE.BufferGeometry;
   private rainMat: THREE.PointsMaterial;
@@ -45,6 +53,13 @@ export class EnvLighting {
 
     scene.background = new THREE.Color('#0c1520');
     scene.fog = new THREE.FogExp2('#0d1622', 0.024);
+
+    // Fixed 5-light GPU pool (keeps fragment shaders ultra-fast on mobile & integrated GPUs)
+    for (let i = 0; i < MAX_POOLED_POINT_LIGHTS; i++) {
+      const pl = new THREE.PointLight('#ffaa55', 0, 18, 1.6);
+      scene.add(pl);
+      this.lightPool.push(pl);
+    }
 
     // Procedural PMREM environment map reflecting cold blue sky + warm amber sodium floodlights
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -201,11 +216,17 @@ export class EnvLighting {
     this.flickerLights.push(entry);
   }
 
+  public clearLamps(): void {
+    this.flickerLights.length = 0;
+    for (let i = 0; i < this.lightPool.length; i++) {
+      this.lightPool[i].intensity = 0;
+    }
+  }
+
   public setBreakerPowered(powered: boolean): void {
     for (const entry of this.flickerLights) {
       if (entry.poweredByBreaker) {
         entry.active = powered;
-        entry.light.intensity = powered ? entry.baseIntensity : 0;
         entry.bulbMat.emissiveIntensity = powered ? entry.baseEmissive : 0.05;
       }
     }
@@ -241,14 +262,48 @@ export class EnvLighting {
       attr.needsUpdate = true;
     }
 
-    // Flickering industrial fluorescent / sodium fixtures
+    // Evaluate flickering fixtures & bind our 5 pooled PointLights to the 5 nearest active lamps
+    this.nearestPool.length = 0;
     for (let i = 0; i < this.flickerLights.length; i++) {
       const l = this.flickerLights[i];
-      if (!l.active || !l.flicker) continue;
-      const wave = Math.sin(elapsed * 9.3 + l.phase) * Math.sin(elapsed * 23.7 + l.phase * 1.9);
-      const drop = wave > 0.72 ? 0.18 : wave > 0.58 ? 0.55 : 1.0;
-      l.light.intensity = l.baseIntensity * drop;
-      l.bulbMat.emissiveIntensity = l.baseEmissive * drop;
+      if (!l.active) continue;
+
+      let flickerMul = 1.0;
+      if (l.flicker) {
+        const wave = Math.sin(elapsed * 9.3 + l.phase) * Math.sin(elapsed * 23.7 + l.phase * 1.9);
+        flickerMul = wave > 0.72 ? 0.18 : wave > 0.58 ? 0.55 : 1.0;
+        l.bulbMat.emissiveIntensity = l.baseEmissive * flickerMul;
+      }
+
+      const dx = l.x - playerPos.x;
+      const dy = l.y - playerPos.y;
+      const dz = l.z - playerPos.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      const maxRange = l.distance + 24;
+      if (distSq > maxRange * maxRange) continue;
+
+      // Insert sorted into top MAX_POOLED_POINT_LIGHTS closest slots
+      if (this.nearestPool.length < MAX_POOLED_POINT_LIGHTS) {
+        this.nearestPool.push({ entry: l, distSq, flickerMul });
+        this.nearestPool.sort((a, b) => a.distSq - b.distSq);
+      } else if (distSq < this.nearestPool[MAX_POOLED_POINT_LIGHTS - 1].distSq) {
+        this.nearestPool[MAX_POOLED_POINT_LIGHTS - 1] = { entry: l, distSq, flickerMul };
+        this.nearestPool.sort((a, b) => a.distSq - b.distSq);
+      }
+    }
+
+    for (let i = 0; i < MAX_POOLED_POINT_LIGHTS; i++) {
+      const pl = this.lightPool[i];
+      const slot = this.nearestPool[i];
+      if (!slot) {
+        pl.intensity = 0;
+        continue;
+      }
+      const e = slot.entry;
+      pl.position.set(e.x, e.y, e.z);
+      pl.color.setHex(e.colorHex);
+      pl.distance = e.distance;
+      pl.intensity = e.baseIntensity * slot.flickerMul;
     }
   }
 

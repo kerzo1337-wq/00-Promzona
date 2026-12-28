@@ -114,10 +114,16 @@ export function getWeaponStatsRecord(lang: 'ru' | 'en' = 'ru'): Record<WeaponId,
 
 export const WEAPON_STATS: Record<WeaponId, WeaponStats> = getWeaponStatsRecord('ru');
 
+export interface PlayerWeaponBonuses {
+  damageMult?: number;
+  reloadSpeedMult?: number;
+}
+
 export function getEffectiveWeaponStats(
   id: WeaponId,
   upgrades?: Partial<WeaponUpgradeLevels>,
-  lang: 'ru' | 'en' = 'ru'
+  lang: 'ru' | 'en' = 'ru',
+  playerBonuses?: PlayerWeaponBonuses
 ): WeaponStats {
   const entry = getWeaponCatalogEntry(id);
   const dmgLv = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, upgrades?.damage ?? 0));
@@ -126,9 +132,9 @@ export function getEffectiveWeaponStats(
   const magLv = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, upgrades?.mag ?? 0));
   const stabLv = Math.max(0, Math.min(MAX_UPGRADE_LEVEL, upgrades?.stability ?? 0));
 
-  const dmgMult = 1 + dmgLv * 0.12;
+  const dmgMult = (1 + dmgLv * 0.12) * (playerBonuses?.damageMult ?? 1);
   const rateMult = Math.max(0.55, 1 - rateLv * 0.07);
-  const relMult = Math.max(0.5, 1 - relLv * 0.08);
+  const relMult = Math.max(0.42, (1 - relLv * 0.08) / Math.max(0.8, playerBonuses?.reloadSpeedMult ?? 1));
   const stabMult = Math.max(0.52, 1 - stabLv * 0.085);
   const magBonus = magLv === 0 ? 0 : Math.max(magLv, Math.round(entry.magSize * magLv * 0.15));
 
@@ -198,10 +204,6 @@ export function createInitialWeaponState(equippedSlots: WeaponId[] = DEFAULT_LOA
   };
 }
 
-/**
- * Computes Raid payout tuned so a deep ~20-minute mine run yields roughly 18-24%
- * of an average shop weapon's price, encouraging ~5 raids or tactical Ad Boosts.
- */
 export interface RaidRewardBreakdown {
   baseJt: number;
   crystalsMined: number;
@@ -209,43 +211,49 @@ export interface RaidRewardBreakdown {
   totalJt: number;
   adBonusJt: number;
   adBonusCrystals: number;
+  xpEarned: number;
   percentOfAvgWeapon: number;
 }
 
 export function computeRaidReward(
-  modeKind: 'raid' | 'contract' | 'campaign',
+  modeKind: 'raid' | 'contract' | 'campaign' | 'zone' | 'defense',
   stageId: number,
   crystalsCollected: number,
   bossDefeated: boolean
 ): RaidRewardBreakdown {
   const avgPrice = getAverageShopWeaponPriceJt();
-  let baseJt = 220 + stageId * 14;
-  let totalCrystals = crystalsCollected;
+  const baseByZone: Record<number, number> = {
+    1: 420,
+    2: 520,
+    3: 640,
+    4: 780,
+    5: 980,
+    6: 560,
+  };
 
+  let baseJt = baseByZone[stageId] ?? (420 + stageId * 60);
   if (modeKind === 'raid') {
-    // Raid 1 (Catacombs Depth-9, raid index 101) is the flagship long mine raid: ~560 JT (~20% of avg gun)
-    const raidTier = Math.max(1, stageId - 100);
-    baseJt = stageId === 101 ? 560 : 420 + raidTier * 35;
-    if (bossDefeated) baseJt += 80;
-  } else if (modeKind === 'contract') {
-    baseJt = 440 + Math.max(0, stageId - 200) * 40;
-  } else if (stageId === 8) {
-    baseJt = 680;
+    baseJt = 540 + Math.max(0, stageId - 100) * 60;
+  } else if (modeKind === 'defense') {
+    baseJt = 560;
   }
+  if (bossDefeated) baseJt += 140;
 
-  const crystalsBonusJt = totalCrystals * Math.round(CRYSTAL_TO_JT_RATE * 0.25);
+  const crystalsBonusJt = crystalsCollected * Math.round(CRYSTAL_TO_JT_RATE * 0.25);
   const totalJt = baseJt;
-  const adBonusJt = Math.round(totalJt * 0.55); // +55% attractive ad bonus
-  const adBonusCrystals = modeKind === 'campaign' ? 3 : 6;
+  const adBonusJt = Math.round(totalJt * 0.55);
+  const adBonusCrystals = stageId >= 4 || modeKind === 'raid' ? 6 : 4;
+  const xpEarned = Math.round(140 + stageId * 55 + crystalsCollected * 15 + (bossDefeated ? 160 : 0));
   const percentOfAvgWeapon = Math.round(((totalJt + crystalsCollected * CRYSTAL_TO_JT_RATE) / avgPrice) * 100);
 
   return {
     baseJt,
-    crystalsMined: totalCrystals,
+    crystalsMined: crystalsCollected,
     crystalsBonusJt,
     totalJt,
     adBonusJt,
     adBonusCrystals,
+    xpEarned,
     percentOfAvgWeapon,
   };
 }

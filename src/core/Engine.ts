@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { AudioEngine } from './AudioEngine';
 import { InputManager } from './Input';
 import { PhysicsWorld } from './Physics';
-import { SaveManager } from './SaveManager';
+import { SaveManager, COMPANION_CATALOG, CompanionRole, xpForNextLevel } from './SaveManager';
 import { SettingsManager } from './SettingsManager';
 import { CutsceneManager, CutsceneStateView } from './CutsceneManager';
 import { getDoorPrompt, getItemPrompt, getTranslations } from './i18n';
@@ -19,20 +19,21 @@ import {
   createInitialWeaponState,
   getEffectiveWeaponStats,
 } from '../gameplay/Weapons';
-import { WEAPON_CATALOG, WEAPON_COUNT } from '../gameplay/WeaponCatalog';
+import { WEAPON_CATALOG, WEAPON_COUNT, getWeaponCatalogEntry } from '../gameplay/WeaponCatalog';
 import { DoorObject, InteractableObject } from '../gameplay/Interactables';
-import { getLevelById, CAMPAIGN_LEVELS } from '../levels';
+import { getLevelById, STORY_ZONES } from '../levels';
 import { MapBuilder, BuiltLevel } from '../levels/MapBuilder';
 import { SkyboxGenerator } from '../levels/SkyboxGenerator';
 import { WeatherSystem } from '../levels/WeatherSystem';
 import { ExplosiveBarrelObject } from '../levels/PropKit';
 import { EnemyEntity } from '../gameplay/Enemy';
+import { CampTurretEntity, CompanionEntity, SquadCommandMode } from '../gameplay/Companion';
 
 export type GameMode = 'menu' | 'playing' | 'paused' | 'dead' | 'victory';
 
 export interface HudState {
   mode: GameMode;
-  modeKind: 'campaign' | 'raid' | 'contract';
+  modeKind: 'campaign' | 'raid' | 'contract' | 'zone' | 'defense';
   stageId: number;
   stageCode: string;
   stageName: string;
@@ -69,8 +70,14 @@ export interface HudState {
   isTouch: boolean;
   crosshairSpread: number;
   ads: boolean;
+  crouching: boolean;
   credits: number;
   crystals: number;
+  playerLevel: number;
+  playerXp: number;
+  xpNext: number;
+  squadOrder: SquadCommandMode;
+  companionsHud: Array<{ name: string; hp: number; maxHp: number; downed: boolean }>;
   crystalsRunEarned: number;
   crystalsRequired: number;
   bossInfo: { name: string; hp: number; maxHp: number } | null;
@@ -115,6 +122,9 @@ export class GameEngine {
 
   private currentStageId = 1;
   private stage: BuiltLevel | null = null;
+  private companions: CompanionEntity[] = [];
+  private campTurrets: CampTurretEntity[] = [];
+  private squadOrder: SquadCommandMode = 'follow';
   private weapons: WeaponState = createInitialWeaponState();
   private mode: GameMode = 'menu';
   private cutsceneState: CutsceneStateView | null = null;
@@ -128,6 +138,11 @@ export class GameEngine {
   private perfSamples = 0;
   private perfAccumMs = 0;
   private perfTimer = 0;
+  private lastAppliedDpr = -1;
+  private lastViewportW = -1;
+  private lastViewportH = -1;
+  private lastShadowQual = '';
+  private lastWeatherDensity = -1;
 
   // Run statistics & objective state
   private shotsFired = 0;
@@ -171,6 +186,7 @@ export class GameEngine {
   private readonly tmpEnd = new THREE.Vector3();
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
+  private readonly alliedTargetScratch: Array<{ pos: THREE.Vector3; onHit: (damage: number) => void }> = [];
 
   // Callbacks to UI layer
   public onHudUpdate?: (state: HudState) => void;
@@ -286,13 +302,29 @@ export class GameEngine {
 
     const baseDpr = this.isSoftwareGl ? 0.75 : Math.min(window.devicePixelRatio || 1, 2);
     const dpr = Math.max(0.55, baseDpr * s.pixelRatioScale * this.adaptiveDprScale);
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    if (
+      Math.abs(dpr - this.lastAppliedDpr) > 0.01 ||
+      vw !== this.lastViewportW ||
+      vh !== this.lastViewportH
+    ) {
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.setSize(vw, vh);
+      this.lastAppliedDpr = dpr;
+      this.lastViewportW = vw;
+      this.lastViewportH = vh;
+    }
 
-    this.lighting.applyGraphics(this.isSoftwareGl ? 'off' : s.shadowQuality, s.weatherDensity);
-    this.weather.setDensityScale(s.weatherDensity);
+    const effShadow = this.isSoftwareGl ? 'off' : s.shadowQuality;
+    if (effShadow !== this.lastShadowQual || s.weatherDensity !== this.lastWeatherDensity) {
+      this.lighting.applyGraphics(effShadow, s.weatherDensity);
+      this.weather.setDensityScale(s.weatherDensity);
+      this.shadowUpdatePending = !this.isSoftwareGl;
+      this.lastShadowQual = effShadow;
+      this.lastWeatherDensity = s.weatherDensity;
+    }
     this.effects.setBudget(s.decalLimit, s.weatherDensity);
-    this.shadowUpdatePending = !this.isSoftwareGl;
 
     if (this.mode !== 'playing') {
       this.worldCamera.fov = s.fov;
@@ -304,6 +336,10 @@ export class GameEngine {
   }
 
   private clearStage(): void {
+    for (const c of this.companions) c.dispose(this.worldScene);
+    this.companions.length = 0;
+    for (const t of this.campTurrets) t.dispose(this.worldScene);
+    this.campTurrets.length = 0;
     if (this.stage) {
       this.builder.dispose(this.stage, this.worldScene);
       this.stage = null;
@@ -312,9 +348,9 @@ export class GameEngine {
     this.weather.dispose();
     this.physics.boxes = [];
     this.physics.floorSurfaces = [];
-    this.lighting.flickerLights.length = 0;
+    this.lighting.clearLamps();
     this.effects.clearDecals();
-    this.player.maxHp = 100;
+    this.player.maxHp = 100 + this.saves.getPlayerBonuses().maxHpBonus;
   }
 
   private loadStage(stageId: number): void {
@@ -334,10 +370,37 @@ export class GameEngine {
     this.audio.setWeatherProfile(def.weather.type);
 
     this.stage = this.builder.build(def, this.worldScene, this.physics, this.lighting);
+    const bonuses = this.saves.getPlayerBonuses();
+    this.player.maxHp = 100 + bonuses.maxHpBonus;
     this.player.reset(def.spawn.x, def.spawn.y, def.spawn.z, def.spawn.yaw);
+
+    // Spawn active deployed companions around player spawn
+    this.squadOrder = 'follow';
+    const deployed = this.saves.getDeployedCompanions();
+    for (let i = 0; i < deployed.length; i++) {
+      const cSave = deployed[i];
+      const cDef = COMPANION_CATALOG.find((c) => c.id === cSave.id);
+      if (!cDef) continue;
+      const angle = def.spawn.yaw + (i % 2 === 0 ? -1 : 1) * (1.8 + Math.floor(i / 2) * 0.65);
+      const sx = def.spawn.x - Math.sin(angle) * 2.4;
+      const sz = def.spawn.z - Math.cos(angle) * 2.4;
+      this.companions.push(
+        new CompanionEntity(cDef, cSave, new THREE.Vector3(sx, def.spawn.y, sz), i, this.worldScene)
+      );
+    }
+
+    // Spawn automated Survivor Camp perimeter turrets (scaled by Camp Turrets module level)
+    if (def.campTurrets && def.campTurrets.length > 0) {
+      const turretLv = Math.max(1, this.saves.getCampState().turrets);
+      const count = Math.min(def.campTurrets.length, turretLv);
+      for (let i = 0; i < count; i++) {
+        this.campTurrets.push(new CampTurretEntity(def.campTurrets[i], turretLv, this.worldScene));
+      }
+    }
+
     this.weapons = createInitialWeaponState(this.saves.getEquippedSlots());
     for (let i = 0; i < WEAPON_COUNT; i++) {
-      const eff = getEffectiveWeaponStats(i, this.saves.getWeaponUpgrades(i));
+      const eff = getEffectiveWeaponStats(i, this.saves.getWeaponUpgrades(i), 'ru', bonuses);
       this.weapons.mag[i] = eff.magSize;
     }
     if (def.ammoBonus) {
@@ -392,11 +455,11 @@ export class GameEngine {
     this.lastVictoryBreakdown = null;
     this.victoryAdClaimed = false;
 
-    if (def.horde) {
+    if (def.horde || def.isCampDefense) {
       for (const e of this.stage.enemies) {
         if (e.alive && e.wave === 'initial') {
           e.activate();
-          e.hearNoise(this.player.position, 85);
+          e.hearNoise(this.player.position, 95);
         }
       }
     }
@@ -446,10 +509,12 @@ export class GameEngine {
     const autoCutscene =
       stageId === 1
         ? 'act1_intro'
+        : stageId === 2
+        ? 'act2_village'
+        : stageId === 3 || stageId === 4
+        ? 'act3_city_mines'
         : stageId === 5
-        ? 'act2_alleys'
-        : stageId === 8
-        ? 'act3_specops'
+        ? 'act4_citadel'
         : null;
     if (autoCutscene && !this.saves.hasSeenCutscene(autoCutscene)) {
       this.saves.markCutsceneSeen(autoCutscene);
@@ -479,10 +544,15 @@ export class GameEngine {
     this.startOperation();
   }
 
+  public startCampDefense(): void {
+    this.startStage(6, true);
+  }
+
   public startInstantNoCutscene(stageId = 1, force = false): void {
     this.saves.markCutsceneSeen('act1_intro');
-    this.saves.markCutsceneSeen('act2_alleys');
-    this.saves.markCutsceneSeen('act3_specops');
+    this.saves.markCutsceneSeen('act2_village');
+    this.saves.markCutsceneSeen('act3_city_mines');
+    this.saves.markCutsceneSeen('act4_citadel');
     this.startStage(stageId, force);
   }
 
@@ -491,7 +561,7 @@ export class GameEngine {
   }
 
   public nextStage(): void {
-    if (this.currentStageId >= CAMPAIGN_LEVELS.length) return;
+    if (this.currentStageId >= STORY_ZONES.length) return;
     const nextId = this.currentStageId + 1;
     if (!this.saves.isStageUnlocked(nextId)) return;
     this.startStage(nextId);
@@ -504,8 +574,9 @@ export class GameEngine {
       this.weapons.active = slots[0];
       this.viewmodel.setActiveWeapon(this.weapons.active);
     }
+    const bonuses = this.saves.getPlayerBonuses();
     for (let i = 0; i < WEAPON_COUNT; i++) {
-      const eff = getEffectiveWeaponStats(i, this.saves.getWeaponUpgrades(i));
+      const eff = getEffectiveWeaponStats(i, this.saves.getWeaponUpgrades(i), 'ru', bonuses);
       if (this.weapons.mag[i] < eff.magSize && this.mode !== 'playing') {
         this.weapons.mag[i] = eff.magSize;
       }
@@ -592,6 +663,8 @@ export class GameEngine {
     this.viewmodel.onResize(w / h);
     this.screenFx.setAspect(w, h);
     this.renderer.setSize(w, h);
+    this.lastViewportW = w;
+    this.lastViewportH = h;
   };
 
   private loop = (now: number): void => {
@@ -750,13 +823,47 @@ export class GameEngine {
 
     const s = this.settings.get();
     const lang = s.language;
+    const bonuses = this.saves.getPlayerBonuses();
+    const hasScout = this.companions.some((c) => c.id === 'scout' && c.alive);
+    const moveMult = bonuses.moveSpeedMult * (hasScout ? 1.08 : 1.0);
     const assist = this.isMobile && s.aimAssist ? this.computeTouchFriction() : null;
     const activeStats = this.getStats(this.weapons.active);
     const scopeZoomFov =
       !this.weapons.reloading && activeStats.hasOpticalScope
         ? activeStats.adsFov
         : undefined;
-    this.player.update(dt, input, this.physics, this.audio, this.worldCamera, assist, s.fov, s.headBob, scopeZoomFov);
+    this.player.update(
+      dt,
+      input,
+      this.physics,
+      this.audio,
+      this.worldCamera,
+      assist,
+      s.fov,
+      s.headBob,
+      scopeZoomFov,
+      moveMult
+    );
+
+    if (input.squadCommandJustPressed && this.companions.length > 0) {
+      this.squadOrder = this.squadOrder === 'follow' ? 'hold' : 'follow';
+      if (this.squadOrder === 'hold') {
+        for (const c of this.companions) c.setHoldAnchor(this.player.position);
+      }
+      this.audio.playFlashlight();
+      const tr = getTranslations(lang);
+      this.showToast(
+        this.squadOrder === 'hold' ? tr.squadHudHold : tr.squadHudFollow,
+        this.squadOrder === 'hold'
+          ? lang === 'en'
+            ? 'Companions hold current defensive perimeter.'
+            : 'Спутники удерживают текущую позицию и прикрывают сектор.'
+          : lang === 'en'
+          ? 'Companions regrouping and following you.'
+          : 'Отряд перестраивается и следует за вами.',
+        2.6
+      );
+    }
 
     const px = this.player.position.x;
     const py = this.player.position.y;
@@ -853,6 +960,7 @@ export class GameEngine {
       if (def.horde) {
         this.updateHordeWaves(simDt);
       }
+      this.updateCompanionsAndTurrets(simDt);
       this.updateEnemies(simDt);
 
       // Holdout countdown (Map 10 / Map 14 / Contract Drill defense)
@@ -997,6 +1105,7 @@ export class GameEngine {
           this.registerKill();
           e.dismember(false, true, this.tmpVecA, this.effects, true);
           this.saves.addCredits(this.getKillReward(e.kind) + 35);
+          this.awardKillXp(e.kind, false);
           this.onHitmarker?.(true, false);
         } else {
           e.applyStun(1.5, this.tmpVecA, this.physics);
@@ -1028,6 +1137,28 @@ export class GameEngine {
     }
   }
 
+  private awardKillXp(kind: string, isHeadshot: boolean): void {
+    const base =
+      kind === 'boss_tyrant' || kind === 'boss_goliath' || kind === 'boss_brood'
+        ? 150
+        : kind === 'z_armored' || kind === 'raider_heavy' || kind === 'heavy'
+        ? 34
+        : kind === 'z_stalker' || kind === 'z_spitter'
+        ? 22
+        : 14;
+    const res = this.saves.addXp(base + (isHeadshot ? 6 : 0));
+    if (res.leveledUp) {
+      this.player.maxHp = 100 + this.saves.getPlayerBonuses().maxHpBonus;
+      this.player.heal(25);
+      const lang = this.settings.get().language;
+      this.showToast(
+        lang === 'en' ? `LEVEL ${res.newLevel}!` : `НОВЫЙ УРОВЕНЬ ${res.newLevel}!`,
+        lang === 'en' ? 'HP, damage, speed and reload improved!' : 'Увеличены здоровье, урон, скорость и перезарядка!',
+        4.2
+      );
+    }
+  }
+
   private registerKill(): void {
     this.killStreak += 1;
     this.killStreakTimer = 5.0;
@@ -1047,7 +1178,8 @@ export class GameEngine {
 
   private updateHordeWaves(dt: number): void {
     if (!this.stage || !this.stage.def.horde) return;
-    const horde = this.stage.def.horde;
+    const def = this.stage.def;
+    const horde = def.horde!;
     if (horde.spawnPoints.length === 0) return;
 
     // Recycle older fallen corpses beyond cap so horde battles stay locked at 60/120 FPS
@@ -1064,12 +1196,20 @@ export class GameEngine {
     }
 
     const aliveCount = this.stage.enemies.reduce((acc, e) => acc + (e.alive ? 1 : 0), 0);
-    this.hordeWaveTimer -= dt;
 
+    // Finite wave victory for Camp Defense mode
+    if (def.isCampDefense && horde.targetWaves && this.hordeWave >= horde.targetWaves) {
+      if (aliveCount === 0) {
+        this.triggerVictory();
+      }
+      return;
+    }
+
+    this.hordeWaveTimer -= dt;
     if (aliveCount >= horde.maxAlive) return;
     if (this.hordeWaveTimer > 0 && aliveCount > 2) return;
 
-    // Spawn next surging wave of zombies from dark mine branches!
+    // Spawn next surging wave of zombies from dark branches!
     this.hordeWave += 1;
     this.hordeWaveTimer = Math.max(4.5, horde.waveIntervalSec - this.hordeWave * 0.45);
     const waveSize = Math.min(
@@ -1079,7 +1219,6 @@ export class GameEngine {
 
     if (waveSize <= 0) return;
 
-    // Sort spawn points: prefer points > 9.5m from player so hordes emerge out of dark tunnels
     const validSpawns = horde.spawnPoints
       .map((pt) => ({
         pt,
@@ -1090,9 +1229,9 @@ export class GameEngine {
     const chosen = pool.length > 0 ? pool : validSpawns;
 
     const kinds: import('../levels/types').EnemyKind[] = [
+      'z_shambler',
       'z_walker',
       'z_walker',
-      'z_runner',
       'z_runner',
       'z_spitter',
       'z_stalker',
@@ -1106,11 +1245,11 @@ export class GameEngine {
       let kind = kinds[(this.hordeSpawnedCounter + i + this.hordeWave) % kinds.length];
       if (
         i === 0 &&
-        horde.bossWaveEvery &&
-        this.hordeWave % horde.bossWaveEvery === 0 &&
+        ((def.isCampDefense && horde.targetWaves && this.hordeWave === horde.targetWaves) ||
+          (horde.bossWaveEvery && this.hordeWave % horde.bossWaveEvery === 0)) &&
         !this.stage.enemies.some((e) => e.alive && e.isBoss)
       ) {
-        kind = this.hordeWave % (horde.bossWaveEvery * 2) === 0 ? 'boss_brood' : 'boss_goliath';
+        kind = def.isCampDefense ? 'boss_tyrant' : this.hordeWave % 4 === 0 ? 'boss_brood' : 'boss_goliath';
       }
 
       const id = `horde_w${this.hordeWave}_${this.hordeSpawnedCounter++}`;
@@ -1133,13 +1272,17 @@ export class GameEngine {
 
     const lang = this.settings.get().language;
     this.audio.playEnemyAlert(this.hordeWave % 3 === 0 ? 'z_armored' : 'z_runner');
-    if (this.hordeWave % 2 === 0 || this.hordeWave === 2) {
+    if (this.hordeWave % 2 === 0 || this.hordeWave === 2 || (def.isCampDefense && this.hordeWave === horde.targetWaves)) {
       this.showToast(
         lang === 'en' ? `HORDE WAVE ${this.hordeWave}` : `ВОЛНА ОРДЫ №${this.hordeWave}`,
-        lang === 'en'
-          ? 'Infected surging through the mine shafts!'
-          : 'Заражённые хлынули из боковых штреков!',
-        3.2
+        def.isCampDefense && this.hordeWave === horde.targetWaves
+          ? lang === 'en'
+            ? 'FINAL SIEGE WAVE — TYRANT DETECTED!'
+            : 'ФИНАЛЬНЫЙ ШТУРМ УБЕЖИЩА — ОСАДНЫЙ ТИРАН!'
+          : lang === 'en'
+          ? 'Infected surging toward your position!'
+          : 'Заражённые хлынули со всех сторон!',
+        3.5
       );
     }
   }
@@ -1171,12 +1314,12 @@ export class GameEngine {
   }
 
   private getKillReward(kind: string): number {
+    if (kind === 'boss_tyrant') return 320;
     if (kind === 'boss_goliath' || kind === 'boss_brood') return 240;
-    if (kind === 'z_armored') return 45;
+    if (kind === 'z_armored' || kind === 'raider_heavy' || kind === 'heavy') return 55;
     if (kind === 'z_stalker' || kind === 'z_spitter') return 32;
-    if (kind === 'z_runner') return 24;
-    if (kind === 'z_walker') return 18;
-    if (kind === 'heavy') return 60;
+    if (kind === 'z_runner' || kind === 'raider_gunner') return 26;
+    if (kind === 'z_walker' || kind === 'z_shambler') return 18;
     if (kind === 'breacher') return 40;
     if (kind === 'rifleman') return 30;
     return 25;
@@ -1184,7 +1327,7 @@ export class GameEngine {
 
   private getStats(id: WeaponId) {
     const lang = this.settings.get().language;
-    return getEffectiveWeaponStats(id, this.saves.getWeaponUpgrades(id), lang);
+    return getEffectiveWeaponStats(id, this.saves.getWeaponUpgrades(id), lang, this.saves.getPlayerBonuses());
   }
 
   private updateWeapons(dt: number, input: ReturnType<InputManager['consume']>): void {
@@ -1339,7 +1482,8 @@ export class GameEngine {
 
     const airBonus = this.player.isAirborne ? stats.spreadAirBonus : 0;
     const moveBloom = this.player.moveSpeedRatio * (ads ? 0.006 : 0.014);
-    const spread = (ads ? stats.spreadAds : stats.spreadHip) + airBonus + moveBloom;
+    const crouchSpreadMult = this.player.isCrouching ? 0.72 : 1.0;
+    const spread = ((ads ? stats.spreadAds : stats.spreadHip) * crouchSpreadMult) + airBonus + moveBloom;
     this.tmpUp.crossVectors(this.tmpRight, this.tmpFwd).normalize();
 
     let hitAnyEnemy = false;
@@ -1416,6 +1560,7 @@ export class GameEngine {
               earn += 25;
             }
             this.saves.addCredits(earn);
+            this.awardKillXp(enemy.kind, h.isHeadshot);
           }
           this.tmpEnd.copy(h.point);
           break;
@@ -1661,7 +1806,103 @@ export class GameEngine {
       this.player.heal(def.amount ?? 45);
       it.used = true;
       it.mesh.visible = false;
+      if (it.beacon) it.beacon.visible = false;
       this.audio.playPickup();
+    } else if (def.kind === 'weapon_cache') {
+      const wId = def.weaponId ?? 16;
+      const entry = getWeaponCatalogEntry(wId);
+      const isNew = this.saves.unlockFoundWeapon(wId);
+      this.refreshWeaponStats();
+      const eff = this.getStats(wId);
+      this.weapons.mag[wId] = eff.magSize;
+      this.weapons.reserve[wId] += eff.magSize * 3;
+      if (this.weapons.equippedSlots.includes(wId)) {
+        this.switchWeapon(wId);
+      }
+      this.saves.addXp(isNew ? 85 : 35);
+      it.used = true;
+      it.mesh.visible = false;
+      if (it.beacon) it.beacon.visible = false;
+      this.audio.playPickup();
+      this.showToast(
+        lang === 'en' ? `WEAPON FOUND: ${entry.shortName.en}` : `НАЙДЕНО ОРУЖИЕ: ${entry.shortName.ru}`,
+        isNew
+          ? lang === 'en'
+            ? 'Added permanently to your Arsenal & active loadout!'
+            : 'Навсегда добавлено в ваш Арсенал и боекомплект!'
+          : lang === 'en'
+          ? 'Magazine & reserve ammo replenished (+35 XP).'
+          : 'Боекомплект пополнен (+35 опыта).',
+        4.6
+      );
+    } else if (def.kind === 'survivor_npc') {
+      const role = (def.companionId ?? 'scout') as CompanionRole;
+      const cDef = COMPANION_CATALOG.find((c) => c.id === role);
+      const newlyRecruited = this.saves.recruitCompanion(role);
+      if (cDef && this.companions.length < 4 && !this.companions.some((c) => c.id === role)) {
+        const cSave = this.saves.getCompanionStates().find((s) => s.id === role)!;
+        this.companions.push(
+          new CompanionEntity(
+            cDef,
+            cSave,
+            new THREE.Vector3(def.x, def.y, def.z),
+            this.companions.length,
+            this.worldScene
+          )
+        );
+      }
+      this.saves.addXp(newlyRecruited ? 120 : 40);
+      it.used = true;
+      it.mesh.visible = false;
+      if (it.beacon) it.beacon.visible = false;
+      this.audio.playPickup();
+      this.showToast(
+        cDef
+          ? lang === 'en'
+            ? `COMPANION RECRUITED: ${cDef.name.en}`
+            : `СПУТНИК ПРИСОЕДИНИЛСЯ: ${cDef.name.ru}`
+          : lang === 'en'
+          ? 'SURVIVOR RECRUITED'
+          : 'ВЫЖИВШИЙ СПАСЁН',
+        cDef
+          ? `${cDef.title[lang]} — ${cDef.bonusDesc[lang]}`
+          : lang === 'en'
+          ? 'Joined your squad and Refugee Camp.'
+          : 'Теперь в вашем отряде и в Убежище.',
+        5.0
+      );
+    } else if (def.kind === 'supply_crate') {
+      const activeStats = this.getStats(this.weapons.active);
+      this.weapons.reserve[this.weapons.active] += Math.max(8, activeStats.magSize * 2);
+      for (const sId of this.weapons.equippedSlots) {
+        if (sId !== this.weapons.active) {
+          const st = this.getStats(sId);
+          this.weapons.reserve[sId] += Math.max(6, st.magSize);
+        }
+      }
+      this.player.heal(25);
+      it.used = true;
+      it.mesh.visible = false;
+      if (it.beacon) it.beacon.visible = false;
+      this.audio.playPickup();
+      this.showToast(
+        lang === 'en' ? 'SUPPLIES REPLENISHED' : 'ПРИПАСЫ ПОПОЛНЕНЫ',
+        lang === 'en' ? '+Ammo for all slots & +25 HP.' : 'Пополнен боекомплект всех слотов и +25 HP.',
+        2.8
+      );
+    } else if (def.kind === 'zone_portal') {
+      if (!this.areObjectivesComplete()) {
+        this.audio.playDryClick();
+        this.showToast(
+          lang === 'en' ? 'PATH BLOCKED' : 'ПРОХОД НЕ ГОТОВ',
+          lang === 'en' ? 'Finish zone objectives before moving on.' : 'Выполни задачи текущей зоны перед переходом.',
+          3.4
+        );
+        return;
+      }
+      it.used = true;
+      if (it.beacon) it.beacon.visible = false;
+      this.triggerVictory();
     } else if (def.kind === 'jammer') {
       this.jammerDisabled = true;
       it.used = true;
@@ -1761,7 +2002,7 @@ export class GameEngine {
         this.audio.playDryClick();
         this.showToast(
           lang === 'en' ? 'SECTOR BOSS ALIVE' : 'БОСС СЕКТОРА ЖИВ',
-          lang === 'en' ? 'Eliminate the sector boss before extracting!' : 'Ликвидируй босса шахты перед эвакуацией!',
+          lang === 'en' ? 'Eliminate the sector boss before extracting!' : 'Ликвидируй босса перед эвакуацией!',
           3.6
         );
         return;
@@ -1804,9 +2045,70 @@ export class GameEngine {
     }
   }
 
+  private updateCompanionsAndTurrets(dt: number): void {
+    if (!this.stage) return;
+    const hasSapper = this.companions.some((c) => c.id === 'sapper' && c.alive);
+    const campTurretLv = Math.max(1, this.saves.getCampState().turrets);
+    const companionDpsMult = (hasSapper ? 1.12 : 1.0) * (1 + (this.saves.getLevel() - 1) * 0.03);
+    const turretDpsMult = (hasSapper ? 1.25 : 1.0) * (1 + (campTurretLv - 1) * 0.12);
+
+    const onCompanionDamageEnemy = (enemy: EnemyEntity, dmg: number, isHs: boolean, dir: THREE.Vector3): boolean => {
+      this.tmpVecA.set(enemy.position.x, enemy.position.y + (isHs ? enemy.headY : enemy.bodyHeight * 0.6), enemy.position.z);
+      this.effects.spawnBlood(this.tmpVecA, dir, isHs, false, enemy.position.y);
+      const died = enemy.takeDamage(dmg, this.player.position, this.audio, isHs);
+      if (died) {
+        this.kills += 1;
+        this.registerKill();
+        enemy.dismember(isHs, false, dir, this.effects, false);
+        this.saves.addCredits(this.getKillReward(enemy.kind));
+        this.awardKillXp(enemy.kind, isHs);
+      }
+      return died;
+    };
+
+    for (const c of this.companions) {
+      c.update(
+        dt,
+        this.player.position,
+        this.player.yaw,
+        this.squadOrder,
+        this.stage.enemies,
+        this.physics,
+        this.audio,
+        this.effects,
+        companionDpsMult,
+        onCompanionDamageEnemy,
+        (hp) => this.player.heal(hp)
+      );
+    }
+
+    for (const t of this.campTurrets) {
+      t.update(
+        dt,
+        this.player.position,
+        this.stage.enemies,
+        this.physics,
+        this.audio,
+        this.effects,
+        turretDpsMult,
+        onCompanionDamageEnemy
+      );
+    }
+  }
+
   private updateEnemies(dt: number): void {
     if (!this.stage) return;
     this.worldCamera.getWorldDirection(this.tmpCamDir);
+    this.alliedTargetScratch.length = 0;
+    for (const c of this.companions) {
+      if (c.alive) {
+        this.alliedTargetScratch.push({
+          pos: c.position,
+          onHit: (d: number) => c.takeDamage(d),
+        });
+      }
+    }
+
     for (const e of this.stage.enemies) {
       e.update(
         dt,
@@ -1823,7 +2125,8 @@ export class GameEngine {
             this.input.exitPointerLock();
           }
         },
-        this.tmpCamDir
+        this.tmpCamDir,
+        this.alliedTargetScratch
       );
     }
   }
@@ -1839,8 +2142,9 @@ export class GameEngine {
   }
 
   private triggerVictory(): void {
+    if (this.mode === 'victory') return;
     const def = this.stage?.def ?? getLevelById(this.currentStageId);
-    const modeKind = def.modeKind ?? (def.id >= 200 ? 'contract' : def.id >= 100 ? 'raid' : 'campaign');
+    const modeKind = def.modeKind ?? (def.isCampDefense ? 'defense' : 'zone');
     const acc = this.shotsFired > 0 ? Math.round((this.shotsHit / this.shotsFired) * 100) : 0;
     const bossDefeated = Boolean(this.stage?.enemies.some((e) => e.isBoss && !e.alive));
     this.lastVictoryBreakdown = this.saves.recordMissionComplete(
@@ -1856,10 +2160,6 @@ export class GameEngine {
     this.victoryAdClaimed = false;
     this.setMode('victory');
     this.input.exitPointerLock();
-    if (this.currentStageId === 8 && !this.saves.hasSeenCutscene('finale_dual')) {
-      this.saves.markCutsceneSeen('finale_dual');
-      this.playCutscene('finale_dual');
-    }
   }
 
   private pushHud(ads = false): void {
@@ -1869,25 +2169,27 @@ export class GameEngine {
     const lang = this.settings.get().language;
     const tr = getTranslations(lang);
     const def = this.stage?.def ?? getLevelById(this.currentStageId);
-    const modeKind = def.modeKind ?? (def.id >= 200 ? 'contract' : def.id >= 100 ? 'raid' : 'campaign');
+    const modeKind = def.modeKind ?? (def.isCampDefense ? 'defense' : 'zone');
     const obj = def.objectives;
 
     let objectiveTitle = obj.exitLabel?.[lang] ?? tr.objOpenTerminal;
     let objectiveSub = def.weatherLabel[lang];
 
-    if (this.holdoutActive && this.holdoutRemaining > 0) {
+    if (def.isCampDefense && def.horde?.targetWaves) {
       objectiveTitle =
-        modeKind === 'contract'
-          ? lang === 'en'
-            ? `DEFEND DRILL · ${Math.ceil(this.holdoutRemaining)}s`
-            : `ОБОРОНА БУРА · ${Math.ceil(this.holdoutRemaining)}с`
-          : lang === 'en'
-          ? `HOLD THE ROOF · ${Math.ceil(this.holdoutRemaining)}s`
-          : `УДЕРЖИ КРЫШУ · ${Math.ceil(this.holdoutRemaining)}с`;
-      objectiveSub = lang === 'en' ? 'Eliminate assault wave!' : 'Уничтожай штурмовую волну!';
+        lang === 'en'
+          ? `DEFEND CAMP · WAVE ${this.hordeWave}/${def.horde.targetWaves}`
+          : `ОБОРОНА УБЕЖИЩА · ВОЛНА ${this.hordeWave}/${def.horde.targetWaves}`;
+      objectiveSub = lang === 'en' ? 'Hold the perimeter with turrets & squad!' : 'Удерживай периметр с турелями и отрядом!';
+    } else if (this.holdoutActive && this.holdoutRemaining > 0) {
+      objectiveTitle =
+        lang === 'en'
+          ? `HOLD POSITION · ${Math.ceil(this.holdoutRemaining)}s`
+          : `УДЕРЖАНИЕ · ${Math.ceil(this.holdoutRemaining)}с`;
+      objectiveSub = lang === 'en' ? 'Eliminate assault wave!' : 'Уничтожай волну заражённых!';
     } else if (this.stage?.exitGateOpen) {
       objectiveTitle =
-        def.id === 8
+        def.id === 5
           ? lang === 'en'
             ? 'Step onto Helipad "H"!'
             : 'Встань на площадку «H»!'
@@ -1933,11 +2235,12 @@ export class GameEngine {
       : null;
 
     const airSpreadBonus = this.player.isAirborne ? stats.spreadAirBonus : 0;
+    const crouchMul = this.player.isCrouching ? 0.72 : 1.0;
     const spreadPx = Math.round(
-      ((ads ? stats.spreadAds : stats.spreadHip) + airSpreadBonus) * 340 + this.player.moveSpeedRatio * 7
+      ((ads ? stats.spreadAds : stats.spreadHip) * crouchMul + airSpreadBonus) * 340 + this.player.moveSpeedRatio * 7
     );
     const weaponName = `${stats.name}`;
-    const hasNextStage = modeKind === 'campaign' && def.id < CAMPAIGN_LEVELS.length;
+    const hasNextStage = def.id >= 1 && def.id < STORY_ZONES.length;
 
     const activeBoss = this.stage?.enemies.find((e) => e.isBoss && e.alive && e.active) ?? null;
     const bossInfo = activeBoss
@@ -1947,6 +2250,14 @@ export class GameEngine {
           maxHp: activeBoss.maxHp,
         }
       : null;
+
+    const pLevel = this.saves.getLevel();
+    const companionsHud = this.companions.map((c) => ({
+      name: c.def.name[lang],
+      hp: Math.round(c.hp),
+      maxHp: c.maxHp,
+      downed: !c.alive,
+    }));
 
     this.onHudUpdate?.({
       mode: this.mode,
@@ -1987,8 +2298,14 @@ export class GameEngine {
       isTouch: this.isMobile,
       crosshairSpread: spreadPx,
       ads,
+      crouching: this.player.isCrouching,
       credits: this.saves.getCredits(),
       crystals: this.saves.getCrystals(),
+      playerLevel: pLevel,
+      playerXp: this.saves.getXp(),
+      xpNext: xpForNextLevel(pLevel),
+      squadOrder: this.squadOrder,
+      companionsHud,
       crystalsRunEarned: this.crystalsRunEarned,
       crystalsRequired: this.crystalsRequired,
       bossInfo,

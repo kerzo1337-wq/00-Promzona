@@ -1,17 +1,22 @@
 import { SurfaceType } from '../core/Physics';
 
 export type EnemyKind =
-  | 'guard'
-  | 'breacher'
-  | 'rifleman'
-  | 'heavy'
+  | 'z_shambler'
   | 'z_walker'
   | 'z_runner'
   | 'z_spitter'
   | 'z_armored'
   | 'z_stalker'
+  | 'boss_tyrant'
   | 'boss_goliath'
-  | 'boss_brood';
+  | 'boss_brood'
+  | 'raider_scav'
+  | 'raider_gunner'
+  | 'raider_heavy'
+  | 'guard'
+  | 'breacher'
+  | 'rifleman'
+  | 'heavy';
 
 export interface BoxPropDef {
   id?: string;
@@ -38,7 +43,12 @@ export interface BoxPropDef {
     | 'mud'
     | 'rock'
     | 'timber'
-    | 'grating';
+    | 'grating'
+    | 'snow_rock'
+    | 'soviet_panel'
+    | 'cabin_log'
+    | 'palisade_wood'
+    | 'asphalt';
   surface: SurfaceType;
   penetrable?: boolean;
   penetrationFactor?: number;
@@ -83,6 +93,10 @@ export interface InteractableDef {
     | 'jammer'
     | 'crystal_vein'
     | 'drill_core'
+    | 'weapon_cache'
+    | 'survivor_npc'
+    | 'zone_portal'
+    | 'supply_crate'
     | 'exit_gate';
   x: number;
   y: number;
@@ -93,6 +107,9 @@ export interface InteractableDef {
   amount?: number;
   color?: number;
   rotationY?: number;
+  weaponId?: number;
+  companionId?: string;
+  targetZoneId?: number;
 }
 
 export interface EnemySpawnDef {
@@ -191,7 +208,21 @@ export interface FloorDef {
   maxZ: number;
   y: number;
   surface: SurfaceType;
-  mat: 'asphalt' | 'concrete' | 'tile' | 'metal_dark' | 'wood' | 'grass' | 'dirt' | 'mud' | 'rock' | 'timber' | 'grating';
+  mat:
+    | 'asphalt'
+    | 'concrete'
+    | 'tile'
+    | 'metal_dark'
+    | 'wood'
+    | 'grass'
+    | 'dirt'
+    | 'mud'
+    | 'rock'
+    | 'timber'
+    | 'grating'
+    | 'snow'
+    | 'snow_rock'
+    | 'soviet_panel';
   /** If true, renders underside/thickness so elevated catwalks look solid from below */
   thickness?: number;
 }
@@ -238,7 +269,25 @@ export type PropKind =
   | 'sandbag_wall'
   | 'wood_cabin'
   | 'forest_fence'
-  | 'campfire';
+  | 'campfire'
+  | 'palisade_wall'
+  | 'tent'
+  | 'workbench_prop'
+  | 'generator_prop'
+  | 'wrecked_car'
+  | 'wrecked_bus'
+  | 'wrecked_truck'
+  | 'tractor'
+  | 'gas_station'
+  | 'ruined_house'
+  | 'ruined_church'
+  | 'stone_well'
+  | 'minecart'
+  | 'crystal_cluster'
+  | 'mountain_cliff'
+  | 'snow_pine'
+  | 'bunker_pillbox'
+  | 'streetlamp_crooked';
 
 export interface PropInstanceDef {
   kind: PropKind;
@@ -300,8 +349,13 @@ export interface MapWeatherConfig {
 
 export interface LevelDefinition {
   id: number;
+  zoneId?: number;
   code: string;
-  modeKind?: 'campaign' | 'raid' | 'contract';
+  modeKind?: 'campaign' | 'raid' | 'contract' | 'zone' | 'defense';
+  recommendedLevel?: number;
+  minLevel?: number;
+  isCampDefense?: boolean;
+  unlockHint?: LocalizedText;
   envType: MapEnvType;
   name: LocalizedText;
   subtitle: LocalizedText;
@@ -333,6 +387,7 @@ export interface LevelDefinition {
   props: PropInstanceDef[];
   barrels: BarrelDef[];
   enemies: EnemySpawnDef[];
+  campTurrets?: Array<{ x: number; y: number; z: number; yaw?: number }>;
   sectorTriggers?: SectorTriggerDef[];
   lamps: LampDef[];
   exitZone: ExitZoneDef;
@@ -356,6 +411,18 @@ export interface LevelDefinition {
     targetWaves?: number;
     bossWaveEvery?: number;
   };
-  itemLabels?: Record<string, { ru: string; en: string; touchRu?: string; touchEn?: string; titleRu?: string; titleEn?: string; textRu?: string; textEn?: string }>;
+  itemLabels?: Record<
+    string,
+    {
+      ru: string;
+      en: string;
+      touchRu?: string;
+      touchEn?: string;
+      titleRu?: string;
+      titleEn?: string;
+      textRu?: string;
+      textEn?: string;
+    }
+  >;
   doorLabels?: Record<string, LocalizedText>;
 }

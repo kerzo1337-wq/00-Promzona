@@ -160,6 +160,8 @@ export class HudEditor {
       switch: tr.touchSwitch,
       flash: tr.touchFlash,
       jump: tr.touchJump,
+      crouch: tr.touchCrouch,
+      squad: tr.touchSquad,
       interact: tr.touchInteract,
       pause: 'II',
       ammo: '6 / 24',

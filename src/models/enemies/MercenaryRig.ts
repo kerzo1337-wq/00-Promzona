@@ -1,6 +1,18 @@
 import * as THREE from 'three';
 
-export type MercenaryKind = 'guard' | 'breacher' | 'rifleman' | 'heavy';
+export type MercenaryKind =
+  | 'guard'
+  | 'breacher'
+  | 'rifleman'
+  | 'heavy'
+  | 'raider_scav'
+  | 'raider_gunner'
+  | 'raider_heavy'
+  | 'companion_scout'
+  | 'companion_medic'
+  | 'companion_sapper'
+  | 'companion_sniper'
+  | 'companion_heavy';
 
 export interface MercenaryPalette {
   jacket: string;
@@ -15,57 +27,143 @@ export interface MercenaryPalette {
 }
 
 /**
- * Distinct high-contrast full-kit tactical uniforms so mercenaries read vividly
- * against concrete, wet asphalt, dusk yards, and dense green forests — never grey blobs!
+ * Distinct high-contrast post-apocalyptic faction palettes:
+ * - Raiders / Marauders: rust-leather, oil-stained denim, red scavenger stripes, amber/red visors
+ * - Refuge Companions: bright tactical cyan/emerald/amber armbands so allies are 100% readable in combat
  */
 export const MERCENARY_PALETTES: Record<MercenaryKind, MercenaryPalette> = {
-  // Security Guard: warm coyote/ochre jacket + navy cargo pants + reflective amber security stripe
-  guard: {
-    jacket: '#8f6b3e',
-    pants: '#28384c',
-    vest: '#3c4a32',
-    armor: '#2c333b',
-    accent: '#e8a838',
-    pouch: '#5e4b30',
-    helmet: '#4b4534',
-    glow: '#d8f0ff',
-    stripe: '#f0b43a',
+  raider_scav: {
+    jacket: '#6e452d',
+    pants: '#2b2d34',
+    vest: '#44352a',
+    armor: '#36322f',
+    accent: '#d95b38',
+    pouch: '#573c28',
+    helmet: '#45352b',
+    glow: '#ff8a4c',
+    stripe: '#e05338',
   },
-  // Rifleman: deep forest-emerald Gorka combat suit + khaki rig + green NVGs + red squad patch
-  rifleman: {
-    jacket: '#375e42',
-    pants: '#2c3f2e',
-    vest: '#7b6c4a',
-    armor: '#2d3a31',
-    accent: '#c94338',
-    pouch: '#8a764c',
-    helmet: '#3d5239',
-    glow: '#46ff80',
-    stripe: '#d85540',
+  raider_gunner: {
+    jacket: '#52342c',
+    pants: '#24292e',
+    vest: '#3c3932',
+    armor: '#2e3338',
+    accent: '#c93830',
+    pouch: '#5a4431',
+    helmet: '#3a302c',
+    glow: '#ff4238',
+    stripe: '#d9382e',
   },
-  // Breacher: bold crimson-burgundy armored assault jacket + dark steel plates + white ballistic stripe + red shells
-  breacher: {
-    jacket: '#822e2b',
-    pants: '#262b33',
-    vest: '#2b2f36',
-    armor: '#3e4752',
-    accent: '#e6e8ec',
-    pouch: '#4a3028',
-    helmet: '#2f343c',
-    glow: '#ff3b30',
-    stripe: '#f0f2f5',
+  raider_heavy: {
+    jacket: '#3d3932',
+    pants: '#222428',
+    vest: '#4d4130',
+    armor: '#4a4e54',
+    accent: '#ff7b24',
+    pouch: '#5d4a30',
+    helmet: '#3d3e42',
+    glow: '#ff9024',
+    stripe: '#ff7722',
   },
-  // Heavy Juggernaut: olive-drab armored exoskeleton + bright hazard amber plates + full ballistic visor
-  heavy: {
-    jacket: '#4f5a3d',
-    pants: '#2f3528',
-    vest: '#383d32',
+  companion_scout: {
+    jacket: '#355666',
+    pants: '#26343d',
+    vest: '#2b404c',
+    armor: '#394854',
+    accent: '#4fe3ff',
+    pouch: '#3f515c',
+    helmet: '#2e4552',
+    glow: '#4fe3ff',
+    stripe: '#4fe3ff',
+  },
+  companion_medic: {
+    jacket: '#2d5c48',
+    pants: '#22362d',
+    vest: '#304d40',
+    armor: '#354840',
+    accent: '#66ff99',
+    pouch: '#4a6b58',
+    helmet: '#2f5443',
+    glow: '#66ff99',
+    stripe: '#66ff99',
+  },
+  companion_sapper: {
+    jacket: '#5e5034',
+    pants: '#282d33',
+    vest: '#3d3a30',
+    armor: '#484d54',
+    accent: '#e69d3c',
+    pouch: '#665336',
+    helmet: '#474233',
+    glow: '#ffbd4a',
+    stripe: '#e69d3c',
+  },
+  companion_sniper: {
+    jacket: '#2e4038',
+    pants: '#1d2622',
+    vest: '#2a332f',
+    armor: '#303b36',
+    accent: '#a98cff',
+    pouch: '#3e4742',
+    helmet: '#2a3832',
+    glow: '#b49cff',
+    stripe: '#a98cff',
+  },
+  companion_heavy: {
+    jacket: '#3d4f38',
+    pants: '#242b23',
+    vest: '#333b30',
     armor: '#475059',
-    accent: '#ff9624',
-    pouch: '#6d5e3b',
-    helmet: '#3f4738',
-    glow: '#ff9f2e',
-    stripe: '#ff9c28',
+    accent: '#5ce6ff',
+    pouch: '#4d5742',
+    helmet: '#3a4538',
+    glow: '#5ce6ff',
+    stripe: '#5ce6ff',
+  },
+  // Legacy aliases remapped cleanly to marauder scavenger looks
+  guard: {
+    jacket: '#6e452d',
+    pants: '#2b2d34',
+    vest: '#44352a',
+    armor: '#36322f',
+    accent: '#d95b38',
+    pouch: '#573c28',
+    helmet: '#45352b',
+    glow: '#ff8a4c',
+    stripe: '#e05338',
+  },
+  rifleman: {
+    jacket: '#52342c',
+    pants: '#24292e',
+    vest: '#3c3932',
+    armor: '#2e3338',
+    accent: '#c93830',
+    pouch: '#5a4431',
+    helmet: '#3a302c',
+    glow: '#ff4238',
+    stripe: '#d9382e',
+  },
+  breacher: {
+    jacket: '#6b2c2a',
+    pants: '#252830',
+    vest: '#2c2f36',
+    armor: '#40454e',
+    accent: '#ff7048',
+    pouch: '#4a3028',
+    helmet: '#32353d',
+    glow: '#ff3b30',
+    stripe: '#ff643c',
+  },
+  heavy: {
+    jacket: '#3d3932',
+    pants: '#222428',
+    vest: '#4d4130',
+    armor: '#4a4e54',
+    accent: '#ff7b24',
+    pouch: '#5d4a30',
+    helmet: '#3d3e42',
+    glow: '#ff9024',
+    stripe: '#ff7722',
   },
 };
 
@@ -402,9 +500,18 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
   shadow.position.y = 0.025;
   root.add(shadow);
 
-  const bulk = kind === 'heavy' ? 1.28 : kind === 'breacher' ? 1.14 : 1.0;
-  const hScale = kind === 'heavy' ? 1.08 : 1.0;
+  const bulk =
+    kind === 'heavy' || kind === 'raider_heavy' || kind === 'companion_heavy'
+      ? 1.26
+      : kind === 'breacher'
+      ? 1.14
+      : 1.0;
+  const hScale = kind === 'heavy' || kind === 'raider_heavy' || kind === 'companion_heavy' ? 1.08 : 1.0;
   bodyPivot.scale.set(1, hScale, 1);
+
+  const isHeavyClass = kind === 'heavy' || kind === 'raider_heavy' || kind === 'companion_heavy';
+  const isRifleClass = kind === 'rifleman' || kind === 'raider_gunner' || kind === 'companion_sapper' || kind === 'companion_sniper';
+  const isLightClass = kind === 'guard' || kind === 'raider_scav' || kind === 'companion_scout' || kind === 'companion_medic';
 
   const makeStump = (scale = 1.0): THREE.Group => {
     const sg = new THREE.Group();
@@ -493,7 +600,7 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
   spine.add(torso);
 
   const vest = new THREE.Mesh(a.vestGeo, cm.vestMat);
-  vest.scale.set(bulk, kind === 'heavy' ? 1.12 : 1, bulk);
+  vest.scale.set(bulk, isHeavyClass ? 1.12 : 1, bulk);
   vest.position.set(0, 0.24, 0);
   spine.add(vest);
 
@@ -523,8 +630,7 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
     spine.add(pouch);
   }
 
-  // Breacher red shotgun shell bandolier across front chest
-  if (kind === 'breacher') {
+  if (kind === 'breacher' || kind === 'companion_medic') {
     for (let i = 0; i < 4; i++) {
       const sh = new THREE.Mesh(a.shellGeo, a.shellMat);
       sh.rotation.z = Math.PI * 0.42;
@@ -533,26 +639,24 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
     }
   }
 
-  if (kind === 'rifleman' || kind === 'heavy') {
+  if (isRifleClass || isHeavyClass) {
     const chem = new THREE.Mesh(a.chemlightGeo, a.chemlightMat);
     chem.rotation.z = 0.26;
     chem.position.set(0.185 * bulk, 0.35, -0.185 * bulk);
     spine.add(chem);
   }
 
-  // Radio pack + whip antenna
-  const pack = new THREE.Mesh(a.packGeo, kind === 'heavy' ? cm.armorMat : cm.pouchMat);
-  pack.scale.set(bulk, kind === 'heavy' ? 1.24 : 1, 1);
+  const pack = new THREE.Mesh(a.packGeo, isHeavyClass ? cm.armorMat : cm.pouchMat);
+  pack.scale.set(bulk, isHeavyClass ? 1.24 : 1, 1);
   pack.position.set(0, 0.27, 0.205 * bulk);
   spine.add(pack);
 
-  if (kind === 'rifleman' || kind === 'heavy') {
+  if (isRifleClass || isHeavyClass || kind.startsWith('companion_')) {
     const ant = new THREE.Mesh(a.antennaGeo, a.metalMat);
     ant.position.set(-0.125 * bulk, 0.62, 0.22 * bulk);
     spine.add(ant);
   }
 
-  // Shoulders & bright arm squad patches
   const shoulders = new THREE.Mesh(a.shoulderBarGeo, coatMat);
   shoulders.scale.set(bulk, 1, bulk);
   shoulders.position.set(0, 0.45, 0);
@@ -564,20 +668,19 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
     spine.add(patch);
   }
 
-  if (kind === 'heavy' || kind === 'breacher') {
-    const padL = new THREE.Mesh(a.pauldronGeo, kind === 'heavy' ? cm.stripeMat : cm.armorMat);
+  if (isHeavyClass || kind === 'breacher') {
+    const padL = new THREE.Mesh(a.pauldronGeo, isHeavyClass ? cm.stripeMat : cm.armorMat);
     padL.position.set(-0.345 * bulk, 0.43, 0);
-    const padR = new THREE.Mesh(a.pauldronGeo, kind === 'heavy' ? cm.stripeMat : cm.armorMat);
+    const padR = new THREE.Mesh(a.pauldronGeo, isHeavyClass ? cm.stripeMat : cm.armorMat);
     padR.position.set(0.345 * bulk, 0.43, 0);
     spine.add(padL, padR);
   }
-  if (kind === 'heavy') {
+  if (isHeavyClass) {
     const collar = new THREE.Mesh(a.collarGeo, cm.armorMat);
     collar.position.set(0, 0.56, 0);
     spine.add(collar);
   }
 
-  // Hidden bloody stump caps revealed on anatomical dismemberment
   const headStump = makeStump(0.95);
   headStump.position.set(0, 0.56, 0);
   const armLStump = makeStump(0.8);
@@ -588,7 +691,6 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
   armRStump.position.set(0.28 * bulk, 0.44, 0);
   spine.add(headStump, armLStump, armRStump);
 
-  // Head pivot with full sculpted 3D human face (eyes, sclera, iris, pupil, brow, nose, cheeks, ears)
   const headPivot = new THREE.Group();
   headPivot.position.set(0, 0.54, 0);
   spine.add(headPivot);
@@ -609,7 +711,6 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
   nose.position.set(0, 0.125, -0.136);
   headPivot.add(neck, gaiter, head, jaw, brow, nose);
 
-  // Cheekbones, ears, eye sockets, sclera, iris, pupil & furrowed eyebrows
   for (const s of [-1, 1]) {
     const cheek = new THREE.Mesh(a.cheekGeo, a.skinMat);
     cheek.position.set(s * 0.058, 0.11, -0.1);
@@ -630,13 +731,12 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
 
     const eyebrow = new THREE.Mesh(a.eyebrowGeo, a.hairMat);
     eyebrow.position.set(s * 0.044, 0.171, -0.13);
-    eyebrow.rotation.z = s * -0.14; // stern determined brow angle
+    eyebrow.rotation.z = s * -0.14;
 
     headPivot.add(cheek, ear, socket, sclera, iris, pupil, eyebrow);
   }
 
-  // Guards show open bare chin + stern mouth; other units wear lowered half-gaiter leaving eyes & nose open
-  if (kind === 'guard') {
+  if (isLightClass) {
     const mouth = new THREE.Mesh(a.mouthGeo, a.hairMat);
     mouth.position.set(0, 0.072, -0.108);
     headPivot.add(mouth);
@@ -647,13 +747,12 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
   }
 
   const dome = new THREE.Mesh(a.helmetDomeGeo, cm.helmetMat);
-  dome.scale.set(1.0, kind === 'heavy' ? 1.08 : 0.96, 1.05);
+  dome.scale.set(1.0, isHeavyClass ? 1.08 : 0.96, 1.05);
   dome.position.set(0, 0.178, 0.008);
   const rim = new THREE.Mesh(a.helmetRimGeo, cm.helmetMat);
   rim.position.set(0, 0.184, 0.008);
   headPivot.add(dome, rim);
 
-  // Tactical headset ear cups & boom microphone
   for (const s of [-1, 1]) {
     const rail = new THREE.Mesh(a.helmetRailGeo, a.bootMat);
     rail.position.set(s * 0.15, 0.195, 0.012);
@@ -668,7 +767,7 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
   micBoom.rotation.y = 0.72;
   headPivot.add(micBoom);
 
-  if (kind === 'rifleman') {
+  if (isRifleClass) {
     const mount = new THREE.Mesh(a.nvgMountGeo, cm.armorMat);
     mount.position.set(0, 0.245, -0.158);
     headPivot.add(mount);
@@ -680,16 +779,14 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
       lens.position.set(s, 0.25, -0.242);
       headPivot.add(tube, lens);
     }
-  } else if (kind === 'guard' || kind === 'breacher') {
-    // Goggles perched up on helmet forehead so eyes & nose remain 100% visible!
+  } else if (isLightClass || kind === 'breacher') {
     const goggle = new THREE.Mesh(a.heavyVisorGeo, a.metalMat);
     goggle.scale.set(0.86, 0.75, 0.75);
     goggle.position.set(0, 0.205, -0.152);
     headPivot.add(goggle);
   }
 
-  if (kind === 'heavy') {
-    // Brow shield above eyes leaving open horizontal slit for eyes/nose
+  if (isHeavyClass) {
     const visorBrow = new THREE.Mesh(a.heavyVisorGeo, cm.armorMat);
     visorBrow.scale.set(1.0, 0.85, 1.0);
     visorBrow.position.set(0, 0.195, -0.156);
@@ -698,24 +795,24 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
 
   const eyeGlowMat = new THREE.MeshBasicMaterial({ color: p.glow });
   const lamp = new THREE.Mesh(a.lampGeo, eyeGlowMat);
-  lamp.scale.set(kind === 'heavy' ? 1.2 : 0.7, 0.8, 1);
+  lamp.scale.set(isHeavyClass ? 1.2 : 0.7, 0.8, 1);
   lamp.position.set(0, 0.228, -0.165);
   headPivot.add(lamp);
 
   let coneMesh: THREE.Mesh | undefined;
-  if (kind === 'guard' || kind === 'heavy') {
-    const coneGeo = kind === 'heavy' ? a.coneHeavyGeo : a.coneGuardGeo;
+  if (isLightClass || isHeavyClass) {
+    const coneGeo = isHeavyClass ? a.coneHeavyGeo : a.coneGuardGeo;
     const coneMat = new THREE.MeshBasicMaterial({
       map: a.beamTex,
-      color: kind === 'heavy' ? '#ffd399' : '#cfe5ff',
+      color: isHeavyClass ? '#ffd399' : kind.startsWith('companion_') ? '#8af0ff' : '#cfe5ff',
       transparent: true,
-      opacity: kind === 'heavy' ? 0.28 : 0.2,
+      opacity: isHeavyClass ? 0.24 : 0.16,
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
     coneMesh = new THREE.Mesh(coneGeo, coneMat);
-    coneMesh.position.set(0, kind === 'heavy' ? 0.35 : 0.73, -0.24);
+    coneMesh.position.set(0, isHeavyClass ? 0.35 : 0.73, -0.24);
     spine.add(coneMesh);
   }
 
@@ -748,19 +845,18 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
   handL.position.set(0.18 * bulk, -0.032, -0.55);
   armL.add(upperL, elbowL, foreL, handL);
 
-  // Multi-part class weapon
   const gun = new THREE.Group();
   gun.position.set(0.21 * bulk, 0, -0.48);
   gun.add(new THREE.Mesh(a.gunRecGeo, a.metalMat));
-  const stock = new THREE.Mesh(a.gunStockGeo, kind === 'rifleman' ? a.woodMat : a.bootMat);
+  const stock = new THREE.Mesh(a.gunStockGeo, isRifleClass ? a.woodMat : a.bootMat);
   stock.position.set(0, -0.02, 0.24);
-  if (kind !== 'guard') gun.add(stock);
+  if (kind !== 'guard' && kind !== 'raider_scav') gun.add(stock);
   const barrel = new THREE.Mesh(a.gunBarrelGeo, a.metalMat);
-  barrel.scale.set(1, 1, kind === 'heavy' ? 1.48 : kind === 'guard' ? 0.46 : 1.02);
-  barrel.position.set(0, 0.015, kind === 'heavy' ? -0.39 : kind === 'guard' ? -0.22 : -0.3);
+  barrel.scale.set(1, 1, isHeavyClass ? 1.48 : kind === 'guard' ? 0.55 : 1.02);
+  barrel.position.set(0, 0.015, isHeavyClass ? -0.39 : kind === 'guard' ? -0.22 : -0.3);
   gun.add(barrel);
 
-  if (kind === 'heavy') {
+  if (isHeavyClass) {
     const box = new THREE.Mesh(a.lmgBoxGeo, cm.pouchMat);
     box.position.set(-0.065, -0.1, -0.06);
     gun.add(box);
@@ -770,14 +866,14 @@ export function buildMercenaryRig(kind: MercenaryKind): MercenaryRigParts {
     mag.rotation.x = -0.22;
     gun.add(mag);
   }
-  if (kind === 'rifleman' || kind === 'breacher') {
+  if (isRifleClass || kind === 'breacher') {
     const optic = new THREE.Mesh(a.gunOpticGeo, cm.armorMat);
     optic.position.set(0, 0.068, -0.04);
     gun.add(optic);
   }
   weaponPivot.add(armR, armL, gun);
 
-  const muzzleZ = kind === 'heavy' ? -1.18 : kind === 'guard' ? -0.79 : -0.97;
+  const muzzleZ = isHeavyClass ? -1.18 : kind === 'guard' ? -0.79 : -0.97;
   const muzzlePoint = new THREE.Object3D();
   muzzlePoint.position.set(0.21 * bulk, 0.02, muzzleZ);
   weaponPivot.add(muzzlePoint);

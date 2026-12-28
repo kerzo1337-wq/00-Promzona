@@ -69,9 +69,12 @@ export interface WeaponBlueprint {
   adsFov: number;
 }
 
+export type WeaponTier = 1 | 2 | 3 | 4;
+
 export interface WeaponCatalogEntry {
   id: WeaponId;
   code: string;
+  tier: WeaponTier;
   category: WeaponCategory;
   name: LocalizedText;
   shortName: LocalizedText;
@@ -770,6 +773,65 @@ const RAW_WEAPONS: RawWeaponSeed[] = [
   },
 ];
 
+const TIER_ECONOMY_BY_ID: Record<number, [WeaponTier, number, number]> = {
+  // Pistols (0..7)
+  0: [1, 0, 0],
+  1: [1, 450, 14],
+  2: [2, 1100, 32],
+  3: [1, 680, 20],
+  4: [2, 1350, 38],
+  5: [3, 1950, 54],
+  6: [3, 2150, 60],
+  7: [4, 3150, 88],
+  // Shotguns (8..15)
+  8: [1, 0, 0],
+  9: [1, 650, 18],
+  10: [3, 2100, 58],
+  11: [2, 1250, 35],
+  12: [3, 2350, 65],
+  13: [3, 2600, 72],
+  14: [4, 3250, 90],
+  15: [4, 3600, 100],
+  // SMGs (16..23)
+  16: [1, 880, 25],
+  17: [2, 1180, 34],
+  18: [2, 1520, 42],
+  19: [2, 1620, 45],
+  20: [3, 2050, 56],
+  21: [3, 2280, 64],
+  22: [3, 2450, 68],
+  23: [4, 3100, 86],
+  // Assault Rifles (24..35)
+  24: [1, 950, 28],
+  25: [2, 1450, 40],
+  26: [2, 1680, 48],
+  27: [3, 2400, 66],
+  28: [3, 2200, 62],
+  29: [4, 3200, 88],
+  30: [2, 1580, 44],
+  31: [3, 2550, 70],
+  32: [3, 2720, 75],
+  33: [4, 3350, 92],
+  34: [4, 3450, 96],
+  35: [4, 3800, 106],
+  // Snipers & DMR (36..43)
+  36: [2, 1480, 42],
+  37: [3, 2550, 70],
+  38: [3, 2900, 80],
+  39: [4, 3550, 98],
+  40: [4, 3850, 108],
+  41: [4, 4150, 115],
+  42: [4, 4450, 124],
+  43: [4, 4800, 134],
+  // Heavy LMGs (44..49)
+  44: [3, 2750, 76],
+  45: [3, 2950, 82],
+  46: [4, 3500, 96],
+  47: [4, 3900, 108],
+  48: [4, 4350, 120],
+  49: [4, 4800, 135],
+};
+
 export const WEAPON_CATALOG: WeaponCatalogEntry[] = RAW_WEAPONS.map((r) => {
   const spreadHip = spreadPercentToHipRadians(r.spreadPct, r.pellets);
   const spreadAds =
@@ -782,16 +844,18 @@ export const WEAPON_CATALOG: WeaponCatalogEntry[] = RAW_WEAPONS.map((r) => {
       : r.pellets > 1
       ? spreadHip * 0.58
       : spreadHip * 0.28;
+  const econ = TIER_ECONOMY_BY_ID[r.id] ?? [2, r.priceJt, r.crystalPrice];
 
   return {
     id: r.id,
     code: r.code,
+    tier: econ[0],
     category: r.cat,
     name: { ru: r.ru, en: r.en },
     shortName: { ru: r.shortRu, en: r.shortEn },
     desc: { ru: r.descRu, en: r.descEn },
-    priceJt: r.priceJt,
-    crystalPrice: r.crystalPrice,
+    priceJt: econ[1],
+    crystalPrice: econ[2],
     ownedByDefault: r.owned,
     magSize: r.mag,
     initialReserve: r.res,
@@ -826,11 +890,15 @@ export function getWeaponCatalogEntry(id: WeaponId): WeaponCatalogEntry {
   return WEAPON_CATALOG[id] ?? WEAPON_CATALOG[0];
 }
 
+export function getWeaponTier(id: WeaponId): WeaponTier {
+  return getWeaponCatalogEntry(id).tier;
+}
+
 export function isOpticalScope(scope: ScopeType): boolean {
   return scope === 'pso1' || scope === 'mildot' || scope === 'awp' || scope === 'heavy_optic';
 }
 
-/** Crystal-to-JT exchange rate and Raid economy helpers */
+/** Crystal-to-JT exchange rate and survival economy helpers */
 export const CRYSTAL_TO_JT_RATE = 35;
 
 /** Average cost of unlockable non-starter shop weapons in ЖТ */
@@ -838,4 +906,69 @@ export function getAverageShopWeaponPriceJt(): number {
   const paid = WEAPON_CATALOG.filter((w) => w.priceJt > 0);
   const sum = paid.reduce((acc, w) => acc + w.priceJt, 0);
   return Math.round(sum / Math.max(1, paid.length));
+}
+
+/** Crisp SVG vector weapon silhouette matching each firearm's geometry for shop & loadout cards */
+export function buildWeaponSilhouetteSvg(entry: WeaponCatalogEntry): string {
+  const bp = entry.blueprint;
+  const hasScope = entry.scopeType !== 'none';
+  const hasSupp = bp.muzzleStyle === 'suppressor';
+  if (entry.category === 'pistol') {
+    const barrel = hasSupp
+      ? '<rect x="12" y="21" width="38" height="8" rx="1"/>'
+      : bp.magStyle === 'drum'
+      ? '<circle cx="80" cy="36" r="10"/><rect x="34" y="22" width="44" height="8" rx="1"/>'
+      : '<rect x="38" y="22" width="40" height="8" rx="1"/>';
+    const optic = hasScope ? '<rect x="64" y="16" width="12" height="5" rx="1"/>' : '';
+    return `<svg viewBox="0 0 160 64" class="gun-sil-svg" aria-hidden="true">${optic}${barrel}<path d="M50 22h54v12H92l12 22H88l-10-20H50z"/></svg>`;
+  }
+  if (entry.category === 'shotgun') {
+    const drum = bp.magStyle === 'drum' ? '<circle cx="88" cy="44" r="11"/>' : '';
+    const stock = bp.stockStyle === 'folding'
+      ? '<path d="M112 26l34-4v8l-34 4z"/>'
+      : '<path d="M108 26l38 6v14l-18-2-20-10z"/>';
+    const barrel = bp.muzzleStyle === 'double_barrel'
+      ? '<rect x="12" y="21" width="68" height="5"/><rect x="12" y="27" width="68" height="5"/>'
+      : '<rect x="14" y="22" width="68" height="5"/><rect x="26" y="28" width="54" height="4"/>';
+    return `<svg viewBox="0 0 160 64" class="gun-sil-svg" aria-hidden="true">${barrel}<rect x="44" y="30" width="26" height="7" rx="2"/><rect x="78" y="22" width="34" height="12" rx="1"/>${stock}${drum}<path d="M98 34l8 16h-10l-7-16z"/></svg>`;
+  }
+  if (entry.category === 'smg') {
+    const barrel = hasSupp
+      ? '<rect x="10" y="23" width="42" height="8" rx="1"/>'
+      : '<rect x="22" y="24" width="30" height="5"/>';
+    const mag = bp.magStyle === 'helical'
+      ? '<rect x="34" y="34" width="38" height="9" rx="4"/>'
+      : bp.magStyle === 'p90_top'
+      ? '<rect x="52" y="19" width="44" height="5" rx="1"/>'
+      : '<path d="M68 35l-8 19h9l7-19z"/>';
+    const optic = hasScope ? '<rect x="64" y="16" width="14" height="6" rx="1"/>' : '';
+    return `<svg viewBox="0 0 160 64" class="gun-sil-svg" aria-hidden="true">${optic}${barrel}<rect x="48" y="22" width="56" height="13" rx="2"/><path d="M104 24l32 2v12l-10-1-2-7h-20z"/>${mag}<path d="M90 35l8 16h-9l-7-16z"/></svg>`;
+  }
+  if (entry.category === 'sniper') {
+    const optic = '<rect x="64" y="12" width="34" height="7" rx="2"/><rect x="70" y="19" width="4" height="4"/><rect x="88" y="19" width="4" height="4"/>';
+    const barrel = hasSupp
+      ? '<rect x="8" y="23" width="56" height="7" rx="1"/>'
+      : '<rect x="8" y="24" width="56" height="4"/><rect x="4" y="22" width="8" height="8" rx="1"/>';
+    return `<svg viewBox="0 0 160 64" class="gun-sil-svg" aria-hidden="true">${optic}${barrel}<rect x="62" y="22" width="46" height="12" rx="1"/><path d="M108 24l40 5v15l-24-3-16-9z"/><path d="M80 34l-3 14h10l2-14z"/><path d="M98 34l7 15h-9l-6-15z"/></svg>`;
+  }
+  if (entry.category === 'heavy') {
+    const optic = hasScope ? '<rect x="66" y="14" width="18" height="6" rx="1"/>' : '';
+    const box = bp.magStyle === 'drum'
+      ? '<circle cx="76" cy="44" r="11"/>'
+      : '<rect x="64" y="35" width="22" height="16" rx="2"/>';
+    return `<svg viewBox="0 0 160 64" class="gun-sil-svg" aria-hidden="true">${optic}<rect x="10" y="22" width="52" height="5"/><rect x="28" y="28" width="32" height="5"/><rect x="58" y="20" width="52" height="15" rx="1"/><path d="M110 23l38 4v14l-38-6z"/>${box}<path d="M96 35l8 16h-9l-7-16z"/><path d="M36 33l-10 14h5l8-14z"/></svg>`;
+  }
+  // Assault Rifles (bullpup or standard)
+  if (bp.stockStyle === 'bullpup') {
+    const optic = hasScope ? '<rect x="62" y="15" width="18" height="6" rx="1"/>' : '<rect x="66" y="16" width="28" height="5" rx="1"/>';
+    return `<svg viewBox="0 0 160 64" class="gun-sil-svg" aria-hidden="true">${optic}<rect x="14" y="24" width="44" height="5"/><rect x="52" y="21" width="74" height="14" rx="2"/><path d="M126 22h14v18l-14-3z"/><path d="M108 35l-6 18h9l6-18z"/><path d="M74 35l7 16h-9l-6-16z"/></svg>`;
+  }
+  const barrel = hasSupp
+    ? '<rect x="10" y="23" width="50" height="7" rx="1"/>'
+    : '<rect x="14" y="24" width="46" height="4"/><rect x="10" y="23" width="7" height="6"/>';
+  const optic = hasScope ? '<rect x="68" y="14" width="18" height="6" rx="1"/>' : '';
+  const mag = bp.magStyle === 'curved_ak'
+    ? '<path d="M74 34c-2 9-7 16-12 20h10c4-6 8-12 10-20z"/>'
+    : '<path d="M72 34l-3 18h10l3-18z"/>';
+  return `<svg viewBox="0 0 160 64" class="gun-sil-svg" aria-hidden="true">${optic}${barrel}<rect x="34" y="28" width="26" height="6" rx="1"/><rect x="58" y="21" width="50" height="13" rx="1"/><path d="M108 23l38 4v14l-38-7z"/>${mag}<path d="M96 34l7 16h-9l-6-16z"/></svg>`;
 }

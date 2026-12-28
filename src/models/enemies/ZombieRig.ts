@@ -3,11 +3,13 @@ import { EnemyKind } from '../../levels/types';
 import { MercenaryRigParts } from './MercenaryRig';
 
 export type ZombieKind =
+  | 'z_shambler'
   | 'z_walker'
   | 'z_runner'
   | 'z_spitter'
   | 'z_armored'
   | 'z_stalker'
+  | 'boss_tyrant'
   | 'boss_goliath'
   | 'boss_brood';
 
@@ -16,7 +18,7 @@ export function isZombieKind(kind: EnemyKind): kind is ZombieKind {
 }
 
 export function isBossKind(kind: EnemyKind): boolean {
-  return kind === 'boss_goliath' || kind === 'boss_brood';
+  return kind === 'boss_tyrant' || kind === 'boss_goliath' || kind === 'boss_brood';
 }
 
 interface ZombiePalette {
@@ -30,6 +32,15 @@ interface ZombiePalette {
 }
 
 const ZOMBIE_PALETTES: Record<ZombieKind, ZombiePalette> = {
+  z_shambler: {
+    skin: '#76806c',
+    skinDark: '#474f42',
+    suit: '#4b4135',
+    pants: '#282c30',
+    glow: '#d4ff6a',
+    crystal: '#5ab878',
+    scale: 1.0,
+  },
   z_walker: {
     skin: '#66755b',
     skinDark: '#3c4536',
@@ -74,6 +85,15 @@ const ZOMBIE_PALETTES: Record<ZombieKind, ZombiePalette> = {
     glow: '#42e8ff',
     crystal: '#44ddff',
     scale: 1.06,
+  },
+  boss_tyrant: {
+    skin: '#5e646d',
+    skinDark: '#2c3037',
+    suit: '#1c2228',
+    pants: '#14171c',
+    glow: '#ff2b2b',
+    crystal: '#ff3c24',
+    scale: 1.98,
   },
   boss_goliath: {
     skin: '#493f4f',
@@ -326,6 +346,31 @@ export function buildZombieRig(kind: ZombieKind): MercenaryRigParts {
     spine.add(vest);
   }
 
+  // Resident Evil-style Tyrant trenchcoat + exposed glowing heart core + heavy shoulder pauldrons
+  if (kind === 'boss_tyrant') {
+    const trench = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.72, 0.34), coatMat);
+    trench.position.set(0, 0.14, 0.02);
+    trench.castShadow = true;
+    spine.add(trench);
+
+    const heartMat = new THREE.MeshStandardMaterial({
+      color: '#ff2b2b',
+      emissive: '#ff1f1f',
+      emissiveIntensity: 1.85,
+      roughness: 0.22,
+    });
+    const heart = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 10), heartMat);
+    heart.position.set(-0.1, 0.33, -0.175);
+    heart.scale.set(0.95, 1.25, 0.85);
+    spine.add(heart);
+
+    for (const side of [-1, 1]) {
+      const shoulder = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.26), armorMat);
+      shoulder.position.set(side * 0.28, 0.49, 0);
+      spine.add(shoulder);
+    }
+  }
+
   if (kind === 'z_spitter' || kind === 'z_stalker' || isBossKind(kind)) {
     const clusterCount = isBossKind(kind) ? 7 : 3;
     for (let i = 0; i < clusterCount; i++) {
@@ -408,6 +453,11 @@ export function buildZombieRig(kind: ZombieKind): MercenaryRigParts {
     const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.048, 0.042), eyeGlowMat);
     lamp.position.set(0, 0.23, -0.152);
     headPivot.add(helmet, lamp);
+  } else if (kind === 'boss_tyrant') {
+    // Tyrant limiter forehead collar & scarred brow
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.06, 0.22), armorMat);
+    collar.position.set(0, 0.01, 0);
+    headPivot.add(collar);
   } else if (kind === 'boss_brood') {
     for (let c = -1; c <= 1; c++) {
       const horn = new THREE.Mesh(sharedGeo.crystalSpike, crystalMat);
@@ -428,21 +478,30 @@ export function buildZombieRig(kind: ZombieKind): MercenaryRigParts {
   const buildArm = (side: -1 | 1) => {
     const arm = new THREE.Group();
     arm.position.set(side * 0.26, 0.45, 0);
-    arm.rotation.x = kind === 'z_walker' || kind === 'z_runner' ? 1.18 : 0.92;
-    const upper = new THREE.Mesh(sharedGeo.armUpper, coatMat);
+    arm.rotation.x = kind === 'z_walker' || kind === 'z_runner' || kind === 'z_shambler' ? 1.18 : 0.92;
+    const isTyrantRight = kind === 'boss_tyrant' && side === 1;
+    const upper = new THREE.Mesh(sharedGeo.armUpper, isTyrantRight ? fleshBloodMat : coatMat);
     upper.position.y = -0.14;
-    const fore = new THREE.Mesh(sharedGeo.armFore, skinMat);
+    const fore = new THREE.Mesh(sharedGeo.armFore, isTyrantRight ? fleshBloodMat : skinMat);
     fore.position.y = -0.38;
     const palm = new THREE.Mesh(sharedGeo.palm, fleshBloodMat);
     palm.position.set(0, -0.52, -0.015);
     arm.add(upper, fore, palm);
 
-    // 3 splayed bloody talons per hand
+    if (isTyrantRight) {
+      arm.scale.set(1.45, 1.38, 1.45);
+    }
+
+    // 3 splayed bloody talons per hand (massive Tyrant crusher talons on right arm!)
     for (let f = -1; f <= 1; f++) {
       const claw = new THREE.Mesh(sharedGeo.clawFinger, boneMat);
       claw.position.set(f * 0.02, -0.585, -0.032);
       claw.rotation.x = Math.PI + 0.35;
       claw.rotation.z = -f * 0.2;
+      if (isTyrantRight) {
+        claw.scale.set(1.5, 2.2, 1.5);
+        claw.position.y = -0.63;
+      }
       arm.add(claw);
     }
 

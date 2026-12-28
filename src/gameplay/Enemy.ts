@@ -102,7 +102,19 @@ export class EnemyEntity implements EnemyHitboxTarget {
     this.isRangedZombie = false;
     this.sprintMult = 1.48;
 
-    if (def.kind === 'boss_goliath') {
+    if (def.kind === 'boss_tyrant') {
+      this.maxHp = 2900;
+      this.speed = 2.45;
+      this.sprintMult = 1.82;
+      this.sightRange = 42;
+      this.damage = 36;
+      this.radius = 0.78;
+      this.bodyHeight = 3.25;
+      this.headY = 3.0;
+      this.headRadius = 0.42;
+      this.meleeReach = 3.4;
+      this.isRangedZombie = true;
+    } else if (def.kind === 'boss_goliath') {
       this.maxHp = 2400;
       this.speed = 2.55;
       this.sprintMult = 1.65;
@@ -170,6 +182,17 @@ export class EnemyEntity implements EnemyHitboxTarget {
       this.headY = 1.54;
       this.headRadius = 0.22;
       this.meleeReach = 1.9;
+    } else if (def.kind === 'z_shambler') {
+      this.maxHp = 108;
+      this.speed = 1.55;
+      this.sprintMult = 1.15;
+      this.sightRange = 24;
+      this.damage = 15;
+      this.radius = 0.38;
+      this.bodyHeight = 1.72;
+      this.headY = 1.58;
+      this.headRadius = 0.23;
+      this.meleeReach = 2.05;
     } else if (def.kind === 'z_walker') {
       this.maxHp = 88;
       this.speed = 2.75;
@@ -181,12 +204,12 @@ export class EnemyEntity implements EnemyHitboxTarget {
       this.headY = 1.58;
       this.headRadius = 0.23;
       this.meleeReach = 1.95;
-    } else if (def.kind === 'heavy') {
-      this.maxHp = 235;
-      this.speed = 2.05;
-      this.sprintMult = 1.32;
-      this.sightRange = 25;
-      this.damage = 12;
+    } else if (def.kind === 'heavy' || def.kind === 'raider_heavy') {
+      this.maxHp = 245;
+      this.speed = 2.15;
+      this.sprintMult = 1.34;
+      this.sightRange = 27;
+      this.damage = 13;
       this.radius = 0.44;
       this.bodyHeight = 1.82;
       this.headY = 1.72;
@@ -195,27 +218,27 @@ export class EnemyEntity implements EnemyHitboxTarget {
       this.maxHp = 142;
       this.speed = 2.85;
       this.sprintMult = 1.52;
-      this.sightRange = 20;
+      this.sightRange = 22;
       this.damage = 19;
       this.radius = 0.39;
       this.bodyHeight = 1.7;
       this.headY = 1.58;
       this.headRadius = 0.22;
-    } else if (def.kind === 'rifleman') {
-      this.maxHp = 104;
+    } else if (def.kind === 'rifleman' || def.kind === 'raider_gunner') {
+      this.maxHp = 112;
       this.speed = 3.25;
       this.sprintMult = 1.5;
-      this.sightRange = 26;
-      this.damage = 7;
+      this.sightRange = 28;
+      this.damage = 8;
       this.radius = 0.36;
       this.bodyHeight = 1.66;
       this.headY = 1.56;
       this.headRadius = 0.22;
     } else {
-      this.maxHp = 74;
-      this.speed = 2.95;
+      this.maxHp = 80;
+      this.speed = 3.0;
       this.sprintMult = 1.48;
-      this.sightRange = 21;
+      this.sightRange = 23;
       this.damage = 9;
       this.radius = 0.36;
       this.bodyHeight = 1.66;
@@ -285,7 +308,7 @@ export class EnemyEntity implements EnemyHitboxTarget {
   public takeDamage(amount: number, fromPos: THREE.Vector3, audio: AudioEngine, isHeadshot: boolean): boolean {
     if (!this.alive || !this.active) return false;
     let effective = amount;
-    if (this.kind === 'heavy' && !isHeadshot) effective *= 0.85;
+    if ((this.kind === 'heavy' || this.kind === 'raider_heavy') && !isHeadshot) effective *= 0.85;
     if (this.kind === 'z_armored' && !isHeadshot) effective *= 0.72;
     if (this.isBoss && isHeadshot) effective *= 1.45;
     this.hp -= effective;
@@ -442,7 +465,8 @@ export class EnemyEntity implements EnemyHitboxTarget {
     audio: AudioEngine,
     effects: EffectsPool,
     onHitPlayer: (damage: number) => void,
-    playerLookDir?: THREE.Vector3
+    playerLookDir?: THREE.Vector3,
+    alliedTargets?: Array<{ pos: THREE.Vector3; onHit: (damage: number) => void }>
   ): void {
     if (!this.active) return;
 
@@ -459,6 +483,22 @@ export class EnemyEntity implements EnemyHitboxTarget {
       }
       this.group.position.copy(this.position);
       return;
+    }
+
+    // Choose closest hostile target between player and active deployed companions
+    let focusPos = playerPos;
+    let focusHit = onHitPlayer;
+    if (alliedTargets && alliedTargets.length > 0) {
+      let bestDistSq = this.position.distanceToSquared(playerPos);
+      for (const t of alliedTargets) {
+        const dSq = this.position.distanceToSquared(t.pos);
+        // Companions draw agro cleanly when noticeably closer than player
+        if (dSq * 1.3 < bestDistSq) {
+          bestDistSq = dSq;
+          focusPos = t.pos;
+          focusHit = t.onHit;
+        }
+      }
     }
 
     if (this.spawnGraceTimer > 0) this.spawnGraceTimer = Math.max(0, this.spawnGraceTimer - dt);
@@ -486,7 +526,7 @@ export class EnemyEntity implements EnemyHitboxTarget {
       this.rig.armL.rotation.x = 1.15 + wind * 0.7;
       this.rig.armR.rotation.x = 1.15 + wind * 0.7;
       this.rig.spine.rotation.x = -wind * 0.25;
-    } else if (this.kind === 'z_walker' || this.kind === 'z_runner') {
+    } else if (this.kind === 'z_walker' || this.kind === 'z_runner' || this.kind === 'z_shambler') {
       this.rig.armL.rotation.x = 1.15;
       this.rig.armR.rotation.x = 1.15;
     }
@@ -507,13 +547,13 @@ export class EnemyEntity implements EnemyHitboxTarget {
     }
 
     _eyePos.set(this.position.x, this.position.y + (this.isBoss ? 2.2 : 1.48), this.position.z);
-    _pEye.set(playerPos.x, playerPos.y + 1.38, playerPos.z);
-    const dxP = playerPos.x - this.position.x;
-    const dzP = playerPos.z - this.position.z;
-    const distToPlayer = Math.hypot(dxP, dzP, playerPos.y - this.position.y);
+    _pEye.set(focusPos.x, focusPos.y + 1.38, focusPos.z);
+    const dxP = focusPos.x - this.position.x;
+    const dzP = focusPos.z - this.position.z;
+    const distToPlayer = Math.hypot(dxP, dzP, focusPos.y - this.position.y);
     const effectiveRange = this.sightRange + (playerFlashlightOn ? 4.5 : 0);
 
-    const verticalGap = Math.abs(playerPos.y - this.position.y);
+    const verticalGap = Math.abs(focusPos.y - this.position.y);
     let inVisionCone =
       this.state === 'attack' ||
       (this.isZombie && distToPlayer < 12 && verticalGap < 2.4) ||
@@ -545,14 +585,14 @@ export class EnemyEntity implements EnemyHitboxTarget {
     }
 
     if (canSee && this.spawnGraceTimer <= 0) {
-      this.lastKnownPlayer.copy(playerPos);
+      this.lastKnownPlayer.copy(focusPos);
       this.hasLastKnown = true;
       if (this.state === 'patrol' || this.state === 'alert') {
         const rate = this.isZombie ? 2.6 : distToPlayer < 9 ? 2.4 : distToPlayer < 17 ? 1.35 : 0.95;
         this.suspicion = Math.min(1, this.suspicion + dt * rate);
         if (this.suspicion >= 1) {
           this.state = 'attack';
-          this.attackCooldown = this.isZombie ? 0.45 : this.kind === 'breacher' || this.kind === 'heavy' ? 0.95 : 0.85;
+          this.attackCooldown = this.isZombie ? 0.45 : this.kind === 'breacher' || this.kind === 'heavy' || this.kind === 'raider_heavy' ? 0.95 : 0.85;
           audio.playEnemyAlert(this.kind);
         } else if (this.suspicion > 0.3 && this.state === 'patrol') {
           this.state = 'alert';
@@ -580,7 +620,6 @@ export class EnemyEntity implements EnemyHitboxTarget {
         this.yaw = this.lerpAngle(this.yaw, lookYaw, Math.min(1, dt * 4.5));
         this.group.rotation.y = this.yaw;
         if (this.position.distanceTo(this.lastKnownPlayer) > 2.2 && !this.keepElevated) {
-          // Sprint when closing toward alert position!
           moveSpeed = this.speed * (this.isZombie ? 1.0 : this.sprintMult * 0.82);
         } else if (this.suspicion <= 0.05) {
           this.state = 'patrol';
@@ -588,8 +627,10 @@ export class EnemyEntity implements EnemyHitboxTarget {
       }
     } else if (this.state === 'attack') {
       const targetYaw = Math.atan2(-dxP, -dzP);
-      this.yaw = this.lerpAngle(this.yaw, targetYaw, Math.min(1, dt * (this.kind === 'heavy' || this.isBoss ? 5.6 : 8.4)));
+      this.yaw = this.lerpAngle(this.yaw, targetYaw, Math.min(1, dt * (this.kind === 'heavy' || this.kind === 'raider_heavy' || this.isBoss ? 5.6 : 8.4)));
       this.group.rotation.y = this.yaw;
+
+      const isTyrantEnraged = this.kind === 'boss_tyrant' && this.hp < this.maxHp * 0.52;
 
       if (this.isZombie) {
         if (this.isRangedZombie && this.kind === 'z_spitter') {
@@ -597,7 +638,7 @@ export class EnemyEntity implements EnemyHitboxTarget {
             _desired.copy(this.lastKnownPlayer);
             moveSpeed = this.speed * 1.1;
           } else if (distToPlayer > 14.5) {
-            _desired.copy(playerPos);
+            _desired.copy(focusPos);
             moveSpeed = this.speed * 1.05;
           } else {
             this.strafeTimer -= dt;
@@ -611,17 +652,16 @@ export class EnemyEntity implements EnemyHitboxTarget {
             this.resolveGroundedMove(physics, rightX * step, rightZ * step);
           }
         } else {
-          // Melee zombies / Bosses charge relentlessly!
-          const targetPt = canSee ? playerPos : this.hasLastKnown ? this.lastKnownPlayer : playerPos;
+          const targetPt = canSee ? focusPos : this.hasLastKnown ? this.lastKnownPlayer : focusPos;
           _desired.copy(targetPt);
           if (distToPlayer > this.meleeReach * 0.78) {
-            // Stalkers & Runners sprint and weave!
             const shouldSprint =
               this.kind === 'z_runner' ||
               this.kind === 'z_stalker' ||
-              (this.isBoss && distToPlayer > 6.5) ||
-              distToPlayer > 4.5;
-            moveSpeed = shouldSprint ? this.speed * this.sprintMult : this.speed;
+              (this.isBoss && distToPlayer > 5.5) ||
+              (this.kind !== 'z_shambler' && distToPlayer > 4.5);
+            const rushBonus = isTyrantEnraged ? 1.24 : 1.0;
+            moveSpeed = (shouldSprint ? this.speed * this.sprintMult : this.speed) * rushBonus;
 
             if ((this.kind === 'z_stalker' || this.kind === 'z_runner') && canSee && distToPlayer > 3.2) {
               if (playerAimingAtMe && this.dodgeCooldown <= 0) {
@@ -637,21 +677,21 @@ export class EnemyEntity implements EnemyHitboxTarget {
           }
         }
 
-        // Zombie & Boss attacks
+        // Zombie & Tyrant Boss attacks
         this.attackCooldown -= dt;
         if (this.meleeWindupTimer > 0) {
           this.meleeWindupTimer -= dt;
           if (this.meleeWindupTimer <= 0) {
-            if (distToPlayer <= this.meleeReach + 0.55 && verticalGap < 2.4) {
-              onHitPlayer(this.damage);
+            if (distToPlayer <= this.meleeReach + 0.65 && verticalGap < 2.6) {
+              focusHit(isTyrantEnraged ? Math.round(this.damage * 1.25) : this.damage);
               audio.playFleshHit(this.isBoss);
             }
-            this.attackCooldown = this.isBoss ? 1.15 : this.kind === 'z_runner' ? 0.78 : 1.08;
+            this.attackCooldown = this.isBoss ? (isTyrantEnraged ? 0.88 : 1.12) : this.kind === 'z_runner' ? 0.78 : this.kind === 'z_shambler' ? 1.28 : 1.08;
           }
-        } else if (distToPlayer <= this.meleeReach && verticalGap < 2.3 && this.attackCooldown <= 0 && this.spawnGraceTimer <= 0) {
+        } else if (distToPlayer <= this.meleeReach && verticalGap < 2.4 && this.attackCooldown <= 0 && this.spawnGraceTimer <= 0) {
           this.meleeWindupTimer = this.kind === 'z_runner' ? 0.24 : 0.34;
           audio.playEnemyAlert(this.kind);
-        } else if (this.isRangedZombie && canSee && distToPlayer > 3.8 && this.spawnGraceTimer <= 0) {
+        } else if (this.isRangedZombie && canSee && distToPlayer > 4.2 && this.spawnGraceTimer <= 0) {
           if (this.telegraphTimer > 0) {
             this.telegraphTimer -= dt;
             if (this.rig.telegraphMat) {
@@ -659,29 +699,31 @@ export class EnemyEntity implements EnemyHitboxTarget {
             }
             if (this.telegraphTimer <= 0) {
               if (this.rig.telegraphMat) this.rig.telegraphMat.opacity = 0;
-              if (this.kind === 'boss_brood') {
-                // 3-bolt brood volley
+              if (this.kind === 'boss_brood' || (this.kind === 'boss_tyrant' && isTyrantEnraged)) {
                 for (let s = -1; s <= 1; s++) {
-                  this.fireSpitBolt(_pEye, physics, audio, effects, onHitPlayer, s * 0.06);
+                  this.fireSpitBolt(_pEye, physics, audio, effects, focusHit, s * 0.065);
                 }
-                this.attackCooldown = 2.6;
+                this.attackCooldown = 2.5;
               } else {
-                this.fireSpitBolt(_pEye, physics, audio, effects, onHitPlayer, 0);
-                this.attackCooldown = this.kind === 'boss_goliath' ? 3.1 : 2.25;
+                this.fireSpitBolt(_pEye, physics, audio, effects, focusHit, 0);
+                this.attackCooldown = this.isBoss ? 2.9 : 2.25;
               }
             }
-          } else if (this.attackCooldown <= 0 && distToPlayer < 26) {
+          } else if (this.attackCooldown <= 0 && distToPlayer < 28) {
             this.telegraphTimer = 0.52;
             audio.playEnemyAlert(this.kind);
           }
         }
       } else {
-        // Mercenary smart tactical sprint + flanking behavior
+        // Raiders & Heavy Marauders tactical movement
+        const isRifleKind = this.kind === 'rifleman' || this.kind === 'raider_gunner';
+        const isGuardKind = this.kind === 'guard' || this.kind === 'raider_scav';
+        const isHeavyKind = this.kind === 'heavy' || this.kind === 'raider_heavy';
+
         if (!canSee && this.hasLastKnown && !this.keepElevated) {
           _desired.copy(this.lastKnownPlayer);
-          // Mercenaries SPRINT to re-acquire line of sight!
           moveSpeed = this.speed * this.sprintMult;
-        } else if (this.kind === 'rifleman' || this.kind === 'guard') {
+        } else if (isRifleKind || isGuardKind) {
           this.strafeTimer -= dt;
           if (this.strafeTimer <= 0 || (playerAimingAtMe && this.dodgeCooldown <= 0)) {
             this.strafeTimer = 0.95 + Math.random() * 1.1;
@@ -698,15 +740,14 @@ export class EnemyEntity implements EnemyHitboxTarget {
           this.resolveGroundedMove(physics, rightX * step, rightZ * step);
 
           if (distToPlayer > 14.5 && !this.keepElevated) {
-            _desired.copy(playerPos);
+            _desired.copy(focusPos);
             moveSpeed = this.speed * this.sprintMult * 0.9;
           }
         } else if (this.kind === 'breacher' && distToPlayer > 7.0 && canSee && !this.keepElevated) {
-          _desired.copy(playerPos);
-          // Breachers sprint aggressively to close into shotgun range!
+          _desired.copy(focusPos);
           moveSpeed = this.speed * this.sprintMult;
-        } else if (this.kind === 'heavy' && distToPlayer > 9.5 && canSee && !this.keepElevated) {
-          _desired.copy(playerPos);
+        } else if (isHeavyKind && distToPlayer > 9.5 && canSee && !this.keepElevated) {
+          _desired.copy(focusPos);
           moveSpeed = this.speed * 0.78;
         }
 
@@ -720,14 +761,14 @@ export class EnemyEntity implements EnemyHitboxTarget {
               }
               if (this.telegraphTimer <= 0) {
                 if (this.rig.telegraphMat) this.rig.telegraphMat.opacity = 0;
-                this.fireWeapon(_pEye, physics, audio, effects, onHitPlayer);
+                this.fireWeapon(_pEye, physics, audio, effects, focusHit);
                 this.attackCooldown = 1.95;
               }
             } else if (this.attackCooldown <= 0 && distToPlayer < 14) {
               this.telegraphTimer = 0.6;
               audio.playEnemyAlert('breacher');
             }
-          } else if (this.kind === 'heavy') {
+          } else if (isHeavyKind) {
             if (this.telegraphTimer > 0) {
               this.telegraphTimer -= dt;
               if (this.rig.telegraphMat) {
@@ -742,7 +783,7 @@ export class EnemyEntity implements EnemyHitboxTarget {
             } else if (this.burstLeft > 0) {
               this.burstTimer -= dt;
               if (this.burstTimer <= 0) {
-                this.fireWeapon(_pEye, physics, audio, effects, onHitPlayer);
+                this.fireWeapon(_pEye, physics, audio, effects, focusHit);
                 this.burstLeft--;
                 this.burstTimer = 0.16;
               }
@@ -750,11 +791,11 @@ export class EnemyEntity implements EnemyHitboxTarget {
               this.telegraphTimer = 0.68;
               audio.playEnemyAlert('heavy');
             }
-          } else if (this.kind === 'rifleman') {
+          } else if (isRifleKind) {
             if (this.burstLeft > 0) {
               this.burstTimer -= dt;
               if (this.burstTimer <= 0) {
-                this.fireWeapon(_pEye, physics, audio, effects, onHitPlayer);
+                this.fireWeapon(_pEye, physics, audio, effects, focusHit);
                 this.burstLeft--;
                 this.burstTimer = 0.14;
               }
@@ -765,7 +806,7 @@ export class EnemyEntity implements EnemyHitboxTarget {
             }
           } else {
             if (this.attackCooldown <= 0) {
-              this.fireWeapon(_pEye, physics, audio, effects, onHitPlayer);
+              this.fireWeapon(_pEye, physics, audio, effects, focusHit);
               this.attackCooldown = 1.38 + Math.random() * 0.45;
             }
           }
@@ -869,7 +910,7 @@ export class EnemyEntity implements EnemyHitboxTarget {
       )
       .normalize();
 
-    const tracerColor = this.kind === 'boss_goliath' ? '#ff6a38' : '#6bff58';
+    const tracerColor = this.kind === 'boss_goliath' || this.kind === 'boss_tyrant' ? '#ff4a28' : '#6bff58';
     const worldHit = physics.raycastWorldOnly(_mWorld, _spread, Math.min(dist + 2, 34));
     if (worldHit && worldHit.t < dist - 0.15) {
       effects.spawnTracer(_mWorld, worldHit.point, tracerColor);

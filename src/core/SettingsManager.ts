@@ -4,7 +4,7 @@ export type GraphicsPreset = 'low' | 'medium' | 'high' | 'ultra' | 'custom';
 export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
 export type WeatherDensity = 0.25 | 0.5 | 0.75 | 1.0;
 export type DecalLimit = 'low' | 'medium' | 'high' | 'ultra';
-export type FpsLimit = 0 | 30 | 60 | 90 | 120;
+export type FpsLimit = 0 | 30 | 60 | 90 | 120 | 144;
 export type FpsOverlayMode = 'off' | 'fps' | 'fps_ms';
 
 export interface CrosshairSettings {
@@ -25,6 +25,8 @@ export type TouchHudElementId =
   | 'kick'
   | 'reload'
   | 'jump'
+  | 'crouch'
+  | 'squad'
   | 'ads'
   | 'flash'
   | 'switch'
@@ -130,6 +132,8 @@ export const DEFAULT_TOUCH_LAYOUT: TouchLayoutMap = {
   kick: { x: 0.79, y: 0.64, scale: 1.0, opacity: 0.85 },
   reload: { x: 0.91, y: 0.54, scale: 1.0, opacity: 0.85 },
   jump: { x: 0.81, y: 0.44, scale: 1.0, opacity: 0.86 },
+  crouch: { x: 0.71, y: 0.74, scale: 0.94, opacity: 0.86 },
+  squad: { x: 0.73, y: 0.23, scale: 0.92, opacity: 0.86 },
   switch: { x: 0.92, y: 0.23, scale: 1.0, opacity: 0.85 },
   flash: { x: 0.83, y: 0.23, scale: 1.0, opacity: 0.85 },
   interact: { x: 0.5, y: 0.73, scale: 1.0, opacity: 0.95 },
@@ -145,6 +149,8 @@ export const TOUCH_ELEMENT_IDS: TouchHudElementId[] = [
   'kick',
   'reload',
   'jump',
+  'crouch',
+  'squad',
   'switch',
   'flash',
   'interact',
@@ -238,7 +244,7 @@ export function sanitizeSettings(raw: unknown): AppSettings {
   const validShadows: ShadowQuality[] = ['off', 'low', 'medium', 'high'];
   const validWeather: WeatherDensity[] = [0.25, 0.5, 0.75, 1.0];
   const validDecals: DecalLimit[] = ['low', 'medium', 'high', 'ultra'];
-  const validFps: FpsLimit[] = [0, 30, 60, 90, 120];
+  const validFps: FpsLimit[] = [0, 30, 60, 90, 120, 144];
   const validOverlay: FpsOverlayMode[] = ['off', 'fps', 'fps_ms'];
   const validLang: Language[] = ['ru', 'en'];
 

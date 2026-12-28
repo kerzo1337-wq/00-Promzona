@@ -25,6 +25,11 @@ export interface PBRMaterialSet {
   rock: THREE.MeshStandardMaterial;
   timber: THREE.MeshStandardMaterial;
   grating: THREE.MeshStandardMaterial;
+  snow_rock: THREE.MeshStandardMaterial;
+  soviet_panel: THREE.MeshStandardMaterial;
+  cabin_log: THREE.MeshStandardMaterial;
+  palisade_wood: THREE.MeshStandardMaterial;
+  snow: THREE.MeshStandardMaterial;
 }
 
 /** Deterministic PRNG so textures look handcrafted and repeatable */
@@ -184,6 +189,11 @@ export class TextureGenerator {
       rock: this.buildRock(),
       timber: this.buildTimber(),
       grating: this.buildGrating(),
+      snow_rock: this.buildSnowRock(),
+      soviet_panel: this.buildSovietPanel(),
+      cabin_log: this.buildCabinLog(),
+      palisade_wood: this.buildPalisadeWood(),
+      snow: this.buildSnow(),
     };
   }
 
@@ -1282,6 +1292,252 @@ export class TextureGenerator {
       roughness: 1.0,
       metalness: 0.78,
       envMapIntensity: 0.9,
+    });
+  }
+
+  private buildSnowRock(): THREE.MeshStandardMaterial {
+    const s = Math.min(512, this.size);
+    const rng = mulberry32(1613);
+    const coarse = fbm(s, 1619, 4);
+    const frost = fbm(s, 1627, 3);
+    const [albC, albCtx] = makeCanvas(s);
+    const [rghC, rghCtx] = makeCanvas(s);
+    const [hgtC, hgtCtx] = makeCanvas(s);
+
+    const aImg = albCtx.createImageData(s, s);
+    const rImg = rghCtx.createImageData(s, s);
+    const hImg = hgtCtx.createImageData(s, s);
+
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const i = y * s + x;
+        const c = coarse[i];
+        const f = frost[i];
+        const snowMask = Math.max(0, Math.min(1, (f - 0.44) * 3.1));
+        const fleck = (rng() - 0.5) * 12;
+        const rockLum = Math.max(24, Math.min(140, 48 + c * 42 + fleck));
+        const idx = i * 4;
+        aImg.data[idx] = rockLum * (1 - snowMask) + (214 + f * 26) * snowMask;
+        aImg.data[idx + 1] = rockLum * (1 - snowMask) + (222 + f * 24) * snowMask;
+        aImg.data[idx + 2] = (rockLum + 8) * (1 - snowMask) + (234 + f * 18) * snowMask;
+        aImg.data[idx + 3] = 255;
+
+        const rv = Math.round((0.86 * (1 - snowMask) + 0.52 * snowMask) * 255);
+        rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
+        rImg.data[idx + 3] = 255;
+
+        const hv = Math.round(Math.max(15, Math.min(248, 118 + (c - 0.5) * 130 + snowMask * 32)));
+        hImg.data[idx] = hImg.data[idx + 1] = hImg.data[idx + 2] = hv;
+        hImg.data[idx + 3] = 255;
+      }
+    }
+    albCtx.putImageData(aImg, 0, 0);
+    rghCtx.putImageData(rImg, 0, 0);
+    hgtCtx.putImageData(hImg, 0, 0);
+
+    return new THREE.MeshStandardMaterial({
+      map: this.register(albC, true),
+      roughnessMap: this.register(rghC, false),
+      normalMap: this.register(heightToNormalCanvas(hgtC, 2.2), false),
+      roughness: 1.0,
+      metalness: 0.04,
+      envMapIntensity: 0.65,
+    });
+  }
+
+  private buildSovietPanel(): THREE.MeshStandardMaterial {
+    const s = Math.min(512, this.size);
+    const rng = mulberry32(1709);
+    const n = fbm(s, 1721, 4);
+    const moss = fbm(s, 1733, 3);
+    const [albC, albCtx] = makeCanvas(s);
+    const [rghC, rghCtx] = makeCanvas(s);
+    const [hgtC, hgtCtx] = makeCanvas(s);
+
+    const aImg = albCtx.createImageData(s, s);
+    const rImg = rghCtx.createImageData(s, s);
+    const hImg = hgtCtx.createImageData(s, s);
+    const cell = s / 4;
+
+    for (let y = 0; y < s; y++) {
+      for (let x = 0; x < s; x++) {
+        const i = y * s + x;
+        const v = n[i];
+        const m = moss[i];
+        const fx = x % cell;
+        const fy = y % cell;
+        const seam = fx < 3 || fy < 3 || fx > cell - 3 || fy > cell - 3;
+        const vine = m > 0.66 && (y / s) > 0.45 ? Math.min(1, (m - 0.66) * 4.5) : 0;
+        const grain = (rng() - 0.5) * 14;
+        const lum = Math.max(30, Math.min(175, 96 + v * 36 + grain)) * (seam ? 0.48 : 1.0);
+        const idx = i * 4;
+        aImg.data[idx] = lum * (1 - vine * 0.55) + 46 * vine;
+        aImg.data[idx + 1] = lum * (1 - vine * 0.25) + 64 * vine;
+        aImg.data[idx + 2] = (lum * 0.96) * (1 - vine * 0.6) + 32 * vine;
+        aImg.data[idx + 3] = 255;
+
+        const rv = Math.round((seam ? 0.94 : 0.78 + v * 0.14) * 255);
+        rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
+        rImg.data[idx + 3] = 255;
+
+        const hv = Math.round(seam ? 32 : 126 + (v - 0.5) * 70 + vine * 24);
+        hImg.data[idx] = hImg.data[idx + 1] = hImg.data[idx + 2] = hv;
+        hImg.data[idx + 3] = 255;
+      }
+    }
+    albCtx.putImageData(aImg, 0, 0);
+    rghCtx.putImageData(rImg, 0, 0);
+    hgtCtx.putImageData(hImg, 0, 0);
+
+    return new THREE.MeshStandardMaterial({
+      map: this.register(albC, true),
+      roughnessMap: this.register(rghC, false),
+      normalMap: this.register(heightToNormalCanvas(hgtC, 2.2), false),
+      roughness: 1.0,
+      metalness: 0.05,
+      envMapIntensity: 0.45,
+    });
+  }
+
+  private buildCabinLog(): THREE.MeshStandardMaterial {
+    const s = 256;
+    const rng = mulberry32(1801);
+    const n = fbm(s, 1811, 3);
+    const [albC, albCtx] = makeCanvas(s);
+    const [hgtC, hgtCtx] = makeCanvas(s);
+    const aImg = albCtx.createImageData(s, s);
+    const hImg = hgtCtx.createImageData(s, s);
+    const rows = 6;
+    const rowH = s / rows;
+
+    for (let y = 0; y < s; y++) {
+      const localY = (y % rowH) / rowH;
+      const arch = Math.sin(localY * Math.PI);
+      const chink = localY < 0.08 || localY > 0.92;
+      for (let x = 0; x < s; x++) {
+        const i = y * s + x;
+        const grain = Math.sin(x * 0.14 + n[i] * 12) * 0.5 + 0.5;
+        const knot = (rng() - 0.5) * 10;
+        const idx = i * 4;
+        if (chink) {
+          aImg.data[idx] = 36;
+          aImg.data[idx + 1] = 28;
+          aImg.data[idx + 2] = 20;
+          hImg.data[idx] = hImg.data[idx + 1] = hImg.data[idx + 2] = 28;
+        } else {
+          const shade = (0.62 + arch * 0.42 + grain * 0.14);
+          aImg.data[idx] = Math.min(255, (92 + knot) * shade);
+          aImg.data[idx + 1] = Math.min(255, (62 + knot * 0.7) * shade);
+          aImg.data[idx + 2] = Math.min(255, (40 + knot * 0.5) * shade);
+          const hv = Math.round(70 + arch * 145 + grain * 24);
+          hImg.data[idx] = hImg.data[idx + 1] = hImg.data[idx + 2] = hv;
+        }
+        aImg.data[idx + 3] = hImg.data[idx + 3] = 255;
+      }
+    }
+    albCtx.putImageData(aImg, 0, 0);
+    hgtCtx.putImageData(hImg, 0, 0);
+
+    return new THREE.MeshStandardMaterial({
+      map: this.register(albC, true),
+      normalMap: this.register(heightToNormalCanvas(hgtC, 2.5), false),
+      roughness: 0.88,
+      metalness: 0.02,
+      envMapIntensity: 0.3,
+    });
+  }
+
+  private buildPalisadeWood(): THREE.MeshStandardMaterial {
+    const s = 256;
+    const rng = mulberry32(1907);
+    const n = fbm(s, 1913, 3);
+    const [albC, albCtx] = makeCanvas(s);
+    const [hgtC, hgtCtx] = makeCanvas(s);
+    const aImg = albCtx.createImageData(s, s);
+    const hImg = hgtCtx.createImageData(s, s);
+    const cols = 6;
+    const colW = s / cols;
+
+    for (let y = 0; y < s; y++) {
+      const soot = Math.max(0, (y / s - 0.6) * 0.35);
+      for (let x = 0; x < s; x++) {
+        const i = y * s + x;
+        const localX = (x % colW) / colW;
+        const arch = Math.sin(localX * Math.PI);
+        const gap = localX < 0.06 || localX > 0.94;
+        const grain = Math.sin(y * 0.16 + n[i] * 10) * 0.5 + 0.5;
+        const spl = (rng() - 0.5) * 12;
+        const idx = i * 4;
+        if (gap) {
+          aImg.data[idx] = 24;
+          aImg.data[idx + 1] = 18;
+          aImg.data[idx + 2] = 13;
+          hImg.data[idx] = hImg.data[idx + 1] = hImg.data[idx + 2] = 25;
+        } else {
+          const shade = (0.58 + arch * 0.44 + grain * 0.15) * (1 - soot);
+          aImg.data[idx] = Math.min(255, (84 + spl) * shade);
+          aImg.data[idx + 1] = Math.min(255, (59 + spl * 0.7) * shade);
+          aImg.data[idx + 2] = Math.min(255, (38 + spl * 0.5) * shade);
+          const hv = Math.round(68 + arch * 142 + grain * 26);
+          hImg.data[idx] = hImg.data[idx + 1] = hImg.data[idx + 2] = hv;
+        }
+        aImg.data[idx + 3] = hImg.data[idx + 3] = 255;
+      }
+    }
+    albCtx.putImageData(aImg, 0, 0);
+    hgtCtx.putImageData(hImg, 0, 0);
+
+    return new THREE.MeshStandardMaterial({
+      map: this.register(albC, true),
+      normalMap: this.register(heightToNormalCanvas(hgtC, 2.4), false),
+      roughness: 0.9,
+      metalness: 0.02,
+      envMapIntensity: 0.3,
+    });
+  }
+
+  private buildSnow(): THREE.MeshStandardMaterial {
+    const s = Math.min(512, this.size);
+    const rng = mulberry32(2011);
+    const drift = fbm(s, 2017, 4);
+    const grit = fbm(s, 2029, 3);
+    const [albC, albCtx] = makeCanvas(s);
+    const [rghC, rghCtx] = makeCanvas(s);
+    const [hgtC, hgtCtx] = makeCanvas(s);
+
+    const aImg = albCtx.createImageData(s, s);
+    const rImg = rghCtx.createImageData(s, s);
+    const hImg = hgtCtx.createImageData(s, s);
+    for (let i = 0; i < s * s; i++) {
+      const d = drift[i];
+      const g = grit[i];
+      const sparkle = rng() > 0.985;
+      const lum = 198 + d * 40 + (g - 0.5) * 18;
+      const idx = i * 4;
+      aImg.data[idx] = Math.min(255, lum * 0.95);
+      aImg.data[idx + 1] = Math.min(255, lum * 0.98);
+      aImg.data[idx + 2] = Math.min(255, lum * 1.04);
+      aImg.data[idx + 3] = 255;
+
+      const rv = Math.round((sparkle ? 0.14 : 0.66 + g * 0.22) * 255);
+      rImg.data[idx] = rImg.data[idx + 1] = rImg.data[idx + 2] = rv;
+      rImg.data[idx + 3] = 255;
+
+      const hv = Math.round(Math.max(20, Math.min(245, 128 + (d - 0.5) * 90 + (g - 0.5) * 45)));
+      hImg.data[idx] = hImg.data[idx + 1] = hImg.data[idx + 2] = hv;
+      hImg.data[idx + 3] = 255;
+    }
+    albCtx.putImageData(aImg, 0, 0);
+    rghCtx.putImageData(rImg, 0, 0);
+    hgtCtx.putImageData(hImg, 0, 0);
+
+    return new THREE.MeshStandardMaterial({
+      map: this.register(albC, true),
+      roughnessMap: this.register(rghC, false),
+      normalMap: this.register(heightToNormalCanvas(hgtC, 1.4), false),
+      roughness: 1.0,
+      metalness: 0.04,
+      envMapIntensity: 0.85,
     });
   }
 
